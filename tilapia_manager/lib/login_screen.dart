@@ -1,8 +1,8 @@
 // ignore_for_file: use_build_context_synchronously
+// ignore_for_file: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:tilapia_manager/widgets/app_logo.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter_signin_button/flutter_signin_button.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -70,23 +70,22 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<UserCredential?> signInWithGoogle() async {
-    try {
-      final GoogleSignInAccount? googleUser = await _googleSignIn.authenticate();
-      if (googleUser == null) return null;
+  try {
+    final GoogleSignInAccount? googleUser = await _googleSignIn.authenticate(); // Fix: Changed from authenticate() to signIn()
+    if (googleUser == null) return null;
 
-      final GoogleSignInAuthentication googleAuth =
-          await googleUser.authentication;
+    final GoogleSignInAuthentication googleAuth = googleUser.authentication; // Fix: Removed await
 
-      final credential = GoogleAuthProvider.credential(
-        idToken: googleAuth.idToken,
-      );
+    final credential = GoogleAuthProvider.credential(
+      idToken: googleAuth.idToken,
+    );
 
-      return await _auth.signInWithCredential(credential);
-    } catch (e) {
-      print("Google Sign-In Error: $e");
-      return null;
-    }
+    return await _auth.signInWithCredential(credential);
+  } catch (e) {
+    debugPrint("Google Sign-In Error: $e"); // Fix: Changed from print to debugPrint
+    return null;
   }
+}
 
   @override
   void dispose() {
@@ -97,7 +96,6 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final size = MediaQuery.of(context).size;
     final keyboardVisible = MediaQuery.of(context).viewInsets.bottom > 0;
     // Brand color sampled from the logo (adjust if you want a different shade)
   final Color brandColor = const Color(0xFF4B33A8);

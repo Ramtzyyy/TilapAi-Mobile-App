@@ -1,0 +1,445 @@
+import 'dart:io';
+import 'dart:typed_data';
+import 'package:flutter/services.dart';
+import 'package:image/image.dart' as img;
+import 'package:tflite_flutter/tflite_flutter.dart';
+
+/// Service class for TensorFlow Lite fish detection and size estimation
+class TilapiaDetector {
+  Interpreter? _interpreter;
+  bool _isModelLoaded = false;
+
+  // Model input/output shapes
+  static const int inputSize = 224;
+  static const int numChannels = 3; // RGB
+  static const int numClasses = 5;  // Fry, Booster, Starter, Grower, Finisher
+  static const double confidenceThreshold = 60.0; // below this = low quality
+  static const double notTilapiaThreshold = 30.0; // below this = not a tilapia
+
+  // Class labels matching model output order
+  static const List<String> classLabels = [
+    'Booster',   // index 0 (alphabetical)
+    'Finisher',  // index 1
+    'Fry',       // index 2
+    'Grower',    // index 3
+    'Starter',   // index 4
+];
+
+static const List<double> classSizes = [
+    3.0,   // Booster
+    25.0,  // Finisher
+    1.0,   // Fry
+    15.0,  // Grower
+    7.0,   // Starter
+];
+
+  /// Load the TFLite model
+  Future<void> loadModel() async {
+    try {
+      _interpreter = await Interpreter.fromAsset('assets/model/tilapia.tflite');
+      _isModelLoaded = true;
+      print('TFLite model loaded successfully');
+      print('Model input shape: ${_interpreter?.getInputTensors()}');
+      print('Model output shape: ${_interpreter?.getOutputTensors()}');
+    } catch (e) {
+      print('Error loading TFLite model: $e');
+      _isModelLoaded = false;
+      rethrow;
+    }
+  }
+
+  /// Check if model is loaded
+  bool get isModelLoaded => _isModelLoaded;
+
+  /// Preprocess image for model input (EfficientNet preprocessing)
+  List<List<List<List<double>>>> _preprocessImage(img.Image image) {
+    // Center-crop to square before resizing to avoid aspect-ratio distortion.
+    // Without this, portrait and landscape images get stretched differently,
+    // causing orientation-dependent classification results.
+    final int cropSize = image.width < image.height ? image.width : image.height;
+    final int offsetX = (image.width - cropSize) ~/ 2;
+    final int offsetY = (image.height - cropSize) ~/ 2;
+    img.Image croppedImage = img.copyCrop(
+      image,
+      x: offsetX,
+      y: offsetY,
+      width: cropSize,
+      height: cropSize,
+    );
+
+    img.Image resizedImage = img.copyResize(
+      croppedImage,
+      width: inputSize,
+      height: inputSize,
+      interpolation: img.Interpolation.linear,
+    );
+
+    // Pass raw [0, 255] pixel values — the EfficientNet preprocess_input
+    // is already baked into the TFLite model from training, so no
+    // additional normalization is needed here.
+    List<List<List<List<double>>>> input = List.generate(
+      1,
+      (index) => List.generate(
+        inputSize,
+        (y) => List.generate(
+          inputSize,
+          (x) {
+            final pixel = resizedImage.getPixel(x, y);
+            double r = pixel.r.toDouble();
+            double g = pixel.g.toDouble();
+            double b = pixel.b.toDouble();
+            return [r, g, b];
+          },
+        ),
+      ),
+    );
+
+    return input;
+  }
+
+  /// Run inference on the image
+  Future<Map<String, dynamic>> detectFish(String imagePath) async {
+    if (!_isModelLoaded || _interpreter == null) {
+      throw Exception('Model not loaded. Call loadModel() first.');
+    }
+
+    try {
+      // Load and decode the image
+      File imageFile = File(imagePath);
+      Uint8List imageBytes = await imageFile.readAsBytes();
+      img.Image? image = img.decodeImage(imageBytes);
+
+      if (image == null) {
+        throw Exception('Failed to decode image');
+      }
+
+      // Fix EXIF orientation (camera photos are often stored rotated)
+      image = img.bakeOrientation(image);
+
+      // Preprocess the image
+      var input = _preprocessImage(image);
+
+      // Prepare output buffer — shape [1, 5] for 5 classes
+      var output = List.filled(numClasses, 0.0).reshape([1, numClasses]);
+
+      // Run inference
+      _interpreter!.run(input, output);
+
+      // Get scores for each class
+      List<double> scores = List<double>.from(output[0]);
+
+      // Find the class with the highest confidence
+      int detectedClass = 0;
+      double maxScore = scores[0];
+      for (int i = 1; i < scores.length; i++) {
+        if (scores[i] > maxScore) {
+          maxScore = scores[i];
+          detectedClass = i;
+        }
+      }
+
+      double confidence = maxScore * 100;
+      double predictedSize = classSizes[detectedClass];
+      String detectedLabel = classLabels[detectedClass];
+
+      print('Detected class: $detectedLabel (index: $detectedClass)');
+      print('Confidence: ${confidence.toStringAsFixed(1)}%');
+      print('All scores: $scores');
+
+      // If confidence is below notTilapiaThreshold, it's likely not a tilapia
+      if (confidence < notTilapiaThreshold) {
+        return {
+          'isNotTilapia': true,
+          'isLowConfidence': false,
+          'confidence': double.parse(confidence.toStringAsFixed(1)),
+          'allScores': scores,
+        };
+      }
+
+      // If confidence is below confidenceThreshold but above notTilapiaThreshold,
+      // the image is likely blurred or low quality
+      if (confidence < confidenceThreshold) {
+        return {
+          'isNotTilapia': false,
+          'isLowConfidence': true,
+          'confidence': double.parse(confidence.toStringAsFixed(1)),
+          'allScores': scores,
+        };
+      }
+
+      // Get feed stage info based on predicted size
+      Map<String, dynamic> feedInfo = _getFeedStageInfo(predictedSize);
+
+      return {
+        'size': predictedSize,
+        'confidence': double.parse(confidence.toStringAsFixed(1)),
+        'detectedClass': detectedLabel,
+        'allScores': scores,
+        'stage': feedInfo['stage'],
+        'stageNumber': feedInfo['stageNumber'],
+        'feedType': feedInfo['feedType'],
+        'feedAmount': feedInfo['feedAmount'],
+        'feedFrequency': feedInfo['feedFrequency'],
+        'nextStage': feedInfo['nextStage'],
+        'daysToNextStage': feedInfo['daysToNextStage'],
+        'recommendations': feedInfo['recommendations'],
+      };
+    } catch (e) {
+      print('Error during fish detection: $e');
+      rethrow;
+    }
+  }
+
+  /// Determine feed stage and recommendations based on fish size
+  Map<String, dynamic> _getFeedStageInfo(double size) {
+    String stage;
+    int stageNumber;
+    String feedType;
+    String feedAmount;
+    String feedFrequency;
+    String nextStage;
+    int daysToNextStage;
+    List<String> recommendations;
+
+    if (size < 2.5) {
+      // Fry stage (0-2.5 cm)
+      stage = 'Fry';
+      stageNumber = 1;
+      feedType = 'Fry Mash';
+      feedAmount = '10-15% body weight';
+      feedFrequency = '4-6 times daily';
+      nextStage = 'Booster';
+      daysToNextStage = 14;
+      recommendations = [
+        'Fish is in early fry stage',
+        'Feed frequently with small amounts',
+        'Maintain water temperature at 28-30°C',
+        'Monitor water quality closely',
+        'Expected to reach booster stage in 2 weeks',
+      ];
+    } else if (size < 5.0) {
+      // Booster stage (2.5-5 cm)
+      stage = 'Booster';
+      stageNumber = 2;
+      feedType = 'Booster Feed';
+      feedAmount = '8-10% body weight';
+      feedFrequency = '3-4 times daily';
+      nextStage = 'Starter';
+      daysToNextStage = 21;
+      recommendations = [
+        'Fish is in booster stage',
+        'Increase feeding portions gradually',
+        'Continue monitoring water quality',
+        'Growth rate should be rapid at this stage',
+        'Expected to reach starter stage in 3 weeks',
+      ];
+    } else if (size < 10.0) {
+      // Starter stage (5-10 cm)
+      stage = 'Starter';
+      stageNumber = 3;
+      feedType = 'Starter Feed';
+      feedAmount = '5-7% body weight';
+      feedFrequency = '2-3 times daily';
+      nextStage = 'Grower';
+      daysToNextStage = 28;
+      recommendations = [
+        'Fish is in starter stage',
+        'Maintain consistent feeding schedule',
+        'Monitor for any signs of disease',
+        'Ensure adequate pond aeration',
+        'Expected to reach grower stage in 4 weeks',
+      ];
+    } else if (size < 20.0) {
+      // Grower stage (10-20 cm)
+      stage = 'Grower';
+      stageNumber = 4;
+      feedType = 'Grower Feed';
+      feedAmount = '3-5% body weight';
+      feedFrequency = '2-3 times daily';
+      nextStage = 'Finisher';
+      daysToNextStage = 35;
+      recommendations = [
+        'Fish is in optimal growth stage',
+        'Continue current feeding schedule',
+        'Monitor water quality daily',
+        'Growth rate should be steady',
+        'Expected to reach finisher stage in 5 weeks',
+      ];
+    } else {
+      // Finisher stage (20+ cm)
+      stage = 'Finisher';
+      stageNumber = 5;
+      feedType = 'Finisher Feed';
+      feedAmount = '2-3% body weight';
+      feedFrequency = '2 times daily';
+      nextStage = 'Harvest Ready';
+      daysToNextStage = 21;
+      recommendations = [
+        'Fish is approaching harvest size',
+        'Reduce feeding rate gradually',
+        'Monitor market prices',
+        'Plan harvest logistics',
+        'Fish will be ready for harvest in 3 weeks',
+      ];
+    }
+
+    return {
+      'stage': stage,
+      'stageNumber': stageNumber,
+      'feedType': feedType,
+      'feedAmount': feedAmount,
+      'feedFrequency': feedFrequency,
+      'nextStage': nextStage,
+      'daysToNextStage': daysToNextStage,
+      'recommendations': recommendations,
+    };
+  }
+
+  /// Run inference on a single image (from decoded img.Image) without file I/O
+  Map<String, dynamic> _classifyImage(img.Image image) {
+    if (!_isModelLoaded || _interpreter == null) {
+      throw Exception('Model not loaded. Call loadModel() first.');
+    }
+
+    var input = _preprocessImage(image);
+    var output = List.filled(numClasses, 0.0).reshape([1, numClasses]);
+    _interpreter!.run(input, output);
+
+    List<double> scores = List<double>.from(output[0]);
+    int detectedClass = 0;
+    double maxScore = scores[0];
+    for (int i = 1; i < scores.length; i++) {
+      if (scores[i] > maxScore) {
+        maxScore = scores[i];
+        detectedClass = i;
+      }
+    }
+
+    return {
+      'classIndex': detectedClass,
+      'confidence': maxScore,
+      'scores': scores,
+    };
+  }
+
+  /// Analyze multiple frames extracted from a video and aggregate results.
+  /// [framePaths] is a list of image file paths (frames extracted from video).
+  /// Returns the best aggregated result using majority voting + confidence.
+  Future<Map<String, dynamic>> detectFishFromFrames(List<String> framePaths) async {
+    if (!_isModelLoaded || _interpreter == null) {
+      throw Exception('Model not loaded. Call loadModel() first.');
+    }
+
+    if (framePaths.isEmpty) {
+      throw Exception('No frames provided for analysis.');
+    }
+
+    // Vote counters & confidence accumulators per class
+    List<int> voteCounts = List.filled(numClasses, 0);
+    List<double> confidenceSums = List.filled(numClasses, 0.0);
+    int totalAnalyzed = 0;
+    int bestFrameIndex = 0;
+    double bestFrameConfidence = 0.0;
+    int bestFrameClass = 0;
+
+    for (int i = 0; i < framePaths.length; i++) {
+      try {
+        File imageFile = File(framePaths[i]);
+        Uint8List imageBytes = await imageFile.readAsBytes();
+        img.Image? image = img.decodeImage(imageBytes);
+
+        if (image == null) continue;
+
+        // Fix EXIF orientation for video frame thumbnails
+        image = img.bakeOrientation(image);
+
+        final result = _classifyImage(image);
+        int classIdx = result['classIndex'];
+        double conf = result['confidence'];
+
+        voteCounts[classIdx]++;
+        confidenceSums[classIdx] += conf;
+        totalAnalyzed++;
+
+        if (conf > bestFrameConfidence) {
+          bestFrameConfidence = conf;
+          bestFrameIndex = i;
+          bestFrameClass = classIdx;
+        }
+
+        print('Frame $i: ${classLabels[classIdx]} (${(conf * 100).toStringAsFixed(1)}%)');
+      } catch (e) {
+        print('Error analyzing frame $i: $e');
+        continue;
+      }
+    }
+
+    if (totalAnalyzed == 0) {
+      throw Exception('Failed to analyze any frames from the video.');
+    }
+
+    // Find class with most votes; break ties by average confidence
+    int winningClass = 0;
+    int maxVotes = voteCounts[0];
+    double maxAvgConf = voteCounts[0] > 0 ? confidenceSums[0] / voteCounts[0] : 0;
+
+    for (int i = 1; i < numClasses; i++) {
+      double avgConf = voteCounts[i] > 0 ? confidenceSums[i] / voteCounts[i] : 0;
+      if (voteCounts[i] > maxVotes ||
+          (voteCounts[i] == maxVotes && avgConf > maxAvgConf)) {
+        winningClass = i;
+        maxVotes = voteCounts[i];
+        maxAvgConf = avgConf;
+      }
+    }
+
+    double confidence = maxAvgConf * 100;
+    double predictedSize = classSizes[winningClass];
+    String detectedLabel = classLabels[winningClass];
+
+    print('--- Video Analysis Summary ---');
+    print('Frames analyzed: $totalAnalyzed / ${framePaths.length}');
+    for (int i = 0; i < numClasses; i++) {
+      double avg = voteCounts[i] > 0 ? (confidenceSums[i] / voteCounts[i]) * 100 : 0;
+      print('  ${classLabels[i]}: ${voteCounts[i]} votes, avg ${avg.toStringAsFixed(1)}%');
+    }
+    print('Winner: $detectedLabel (${confidence.toStringAsFixed(1)}%)');
+    print('Best single frame: #$bestFrameIndex → ${classLabels[bestFrameClass]} '
+        '(${(bestFrameConfidence * 100).toStringAsFixed(1)}%)');
+
+    Map<String, dynamic> feedInfo = _getFeedStageInfo(predictedSize);
+
+    return {
+      'size': predictedSize,
+      'confidence': double.parse(confidence.toStringAsFixed(1)),
+      'detectedClass': detectedLabel,
+      'stage': feedInfo['stage'],
+      'stageNumber': feedInfo['stageNumber'],
+      'feedType': feedInfo['feedType'],
+      'feedAmount': feedInfo['feedAmount'],
+      'feedFrequency': feedInfo['feedFrequency'],
+      'nextStage': feedInfo['nextStage'],
+      'daysToNextStage': feedInfo['daysToNextStage'],
+      'recommendations': feedInfo['recommendations'],
+      'framesAnalyzed': totalAnalyzed,
+      'totalFrames': framePaths.length,
+      'bestFramePath': framePaths[bestFrameIndex],
+      'voteSummary': {
+        for (int i = 0; i < numClasses; i++)
+          classLabels[i]: {
+            'votes': voteCounts[i],
+            'avgConfidence': voteCounts[i] > 0
+                ? double.parse(((confidenceSums[i] / voteCounts[i]) * 100).toStringAsFixed(1))
+                : 0.0,
+          },
+      },
+    };
+  }
+
+  /// Clean up resources
+  void dispose() {
+    _interpreter?.close();
+    _interpreter = null;
+    _isModelLoaded = false;
+  }
+}

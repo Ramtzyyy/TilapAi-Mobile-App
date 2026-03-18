@@ -1,0 +1,948 @@
+import 'package:flutter/material.dart';
+import 'dart:io';
+import 'package:tilapia_manager/services/tilapia_detector.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:path_provider/path_provider.dart';
+
+class ScanPreviewScreen extends StatefulWidget {
+  final String imagePath;
+  
+  const ScanPreviewScreen({
+    super.key,
+    required this.imagePath,
+  });
+
+  @override
+  State<ScanPreviewScreen> createState() => _ScanPreviewScreenState();
+}
+
+class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
+  bool _isAnalyzing = false;
+  bool _showResults = false;
+  bool _hasError = false;
+  bool _isNotTilapia = false;
+  bool _isLowConfidence = false;
+  String _errorMessage = '';
+  
+  // AI Results from TFLite model
+  Map<String, dynamic> _analysisResults = {};
+  
+  // TFLite detector instance
+  final TilapiaDetector _detector = TilapiaDetector();
+
+  @override
+  void initState() {
+    super.initState();
+    // Auto-analyze after loading the model
+    _initializeAndAnalyze();
+  }
+
+  @override
+  void dispose() {
+    _detector.dispose();
+    super.dispose();
+  }
+
+  Future<void> _initializeAndAnalyze() async {
+    setState(() {
+      _isAnalyzing = true;
+      _hasError = false;
+    });
+
+    try {
+      // Load the TFLite model
+      await _detector.loadModel();
+      
+      // Run inference on the captured image
+      final results = await _detector.detectFish(widget.imagePath);
+      
+      if (results['isNotTilapia'] == true) {
+        setState(() {
+          _isAnalyzing = false;
+          _isNotTilapia = true;
+          _isLowConfidence = false;
+          _analysisResults = results;
+        });
+        return;
+      }
+
+      if (results['isLowConfidence'] == true) {
+        setState(() {
+          _isAnalyzing = false;
+          _isNotTilapia = false;
+          _isLowConfidence = true;
+          _analysisResults = results;
+        });
+        return;
+      }
+
+      setState(() {
+        _analysisResults = results;
+        _isAnalyzing = false;
+        _isNotTilapia = false;
+        _isLowConfidence = false;
+        _showResults = true;
+      });
+    } catch (e) {
+      debugPrint('Error analyzing image: $e');
+      setState(() {
+        _isAnalyzing = false;
+        _hasError = true;
+        _errorMessage = 'Failed to analyze image. Please try again.';
+      });
+      
+      // Show error message
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Analysis failed: ${e.toString()}'),
+            backgroundColor: Colors.red,
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _analyzeImage() async {
+    // Rerun analysis (used for retry)
+    await _initializeAndAnalyze();
+  }
+
+  void _retakeScan() {
+    Navigator.pop(context);
+  }
+
+  Future<void> _saveResults() async {
+    if (_analysisResults.isEmpty) return;
+
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+
+    // Fetch user's ponds
+    final pondsSnapshot = await FirebaseFirestore.instance
+        .collection('users')
+        .doc(uid)
+        .collection('ponds')
+        .orderBy('name')
+        .get();
+
+    if (pondsSnapshot.docs.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('No ponds found. Please add a pond first.'),
+            backgroundColor: Colors.orange,
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+          ),
+        );
+      }
+      return;
+    }
+
+    // Show pond picker dialog
+    final selectedPond = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (ctx) {
+        return AlertDialog(
+          title: const Text('Select Pond'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: ListView.builder(
+              shrinkWrap: true,
+              itemCount: pondsSnapshot.docs.length,
+              itemBuilder: (context, index) {
+                final doc = pondsSnapshot.docs[index];
+                final data = doc.data();
+                return ListTile(
+                  leading: const Icon(Icons.water, color: Color(0xFF0066CC)),
+                  title: Text(data['name'] ?? 'Unnamed Pond'),
+                  subtitle: Text('${data['fishCount'] ?? 0} fish'),
+                  onTap: () => Navigator.pop(ctx, {'id': doc.id, ...data}),
+                );
+              },
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (selectedPond == null) return;
+
+    try {
+      // Save image locally
+      String? imageUrl;
+      try {
+        final imageFile = File(widget.imagePath);
+        final appDir = await getApplicationDocumentsDirectory();
+        final scanDir = Directory('${appDir.path}/scans/$uid');
+        if (!await scanDir.exists()) await scanDir.create(recursive: true);
+        final localPath = '${scanDir.path}/${DateTime.now().millisecondsSinceEpoch}.jpg';
+        await imageFile.copy(localPath);
+        imageUrl = localPath;
+      } catch (e) {
+        debugPrint('Failed to save image locally: $e');
+      }
+
+      // Save scan results under the selected pond
+      await FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .collection('ponds')
+          .doc(selectedPond['id'])
+          .collection('scans')
+          .add({
+        'size': _analysisResults['size'],
+        'confidence': _analysisResults['confidence'],
+        'stage': _analysisResults['stage'],
+        'stageNumber': _analysisResults['stageNumber'],
+        'feedType': _analysisResults['feedType'],
+        'feedAmount': _analysisResults['feedAmount'],
+        'feedFrequency': _analysisResults['feedFrequency'],
+        'nextStage': _analysisResults['nextStage'],
+        'daysToNextStage': _analysisResults['daysToNextStage'],
+        'imageUrl': imageUrl,
+        'pondName': selectedPond['name'],
+        'scannedAt': FieldValue.serverTimestamp(),
+      });
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Saved to ${selectedPond['name']}!'),
+            backgroundColor: const Color(0xFF4CAF50),
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+          ),
+        );
+
+        Navigator.pushNamedAndRemoveUntil(
+          context,
+          '/home',
+          (route) => false,
+        );
+      }
+    } catch (e) {
+      debugPrint('Error saving results: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to save: ${e.toString()}'),
+            backgroundColor: Colors.red,
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: SafeArea(
+        child: Column(
+          children: [
+            // Header with close button
+            Padding(
+              padding: const EdgeInsets.all(16.0),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  IconButton(
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(
+                      Icons.close,
+                      color: Colors.white,
+                      size: 28,
+                    ),
+                  ),
+                  if (_showResults)
+                    IconButton(
+                      onPressed: _saveResults,
+                      icon: const Icon(
+                        Icons.check,
+                        color: Color(0xFF4CAF50),
+                        size: 28,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+
+            // Image Preview
+            Expanded(
+              flex: 2,
+              child: Container(
+                margin: const EdgeInsets.symmetric(horizontal: 16),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(20),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.3),
+                      blurRadius: 20,
+                      offset: const Offset(0, 10),
+                    ),
+                  ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(20),
+                  child: Image.file(
+                    File(widget.imagePath),
+                    fit: BoxFit.cover,
+                  ),
+                ),
+              ),
+            ),
+
+            // Analysis/Results Section
+            Expanded(
+              flex: 3,
+              child: Container(
+                margin: const EdgeInsets.only(top: 20),
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.only(
+                    topLeft: Radius.circular(30),
+                    topRight: Radius.circular(30),
+                  ),
+                ),
+                child: _hasError
+                    ? _buildErrorView()
+                    : _isNotTilapia
+                        ? _buildNotTilapiaView()
+                        : _isLowConfidence
+                            ? _buildLowConfidenceView()
+                            : _isAnalyzing
+                                ? _buildAnalyzingView()
+                                : _showResults
+                                    ? _buildResultsView()
+                                    : const SizedBox(),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNotTilapiaView() {
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(30),
+          decoration: BoxDecoration(
+            color: Colors.red.withOpacity(0.1),
+            shape: BoxShape.circle,
+          ),
+          child: const Icon(
+            Icons.block,
+            color: Colors.red,
+            size: 60,
+          ),
+        ),
+        const SizedBox(height: 30),
+        const Text(
+          'Not a Tilapia',
+          style: TextStyle(
+            fontSize: 24,
+            fontWeight: FontWeight.bold,
+            color: Color(0xFF1A1A1A),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 40),
+          child: Text(
+            'The image doesn\'t appear to be a tilapia fish.\nPlease re-capture with a clear tilapia photo.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 15,
+              color: Colors.grey[600],
+              height: 1.5,
+            ),
+          ),
+        ),
+        const SizedBox(height: 30),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 40),
+          child: SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: _retakeScan,
+              icon: const Icon(Icons.camera_alt),
+              label: const Text('Re-capture'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.red,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildLowConfidenceView() {
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(30),
+          decoration: BoxDecoration(
+            color: Colors.orange.withOpacity(0.1),
+            shape: BoxShape.circle,
+          ),
+          child: const Icon(
+            Icons.blur_on,
+            color: Colors.orange,
+            size: 60,
+          ),
+        ),
+        const SizedBox(height: 30),
+        const Text(
+          'Low Quality Image',
+          style: TextStyle(
+            fontSize: 24,
+            fontWeight: FontWeight.bold,
+            color: Color(0xFF1A1A1A),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 40),
+          child: Text(
+            'Please re-capture to get a better quality\ntilapia image. The photo appears to be blurred.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 15,
+              color: Colors.grey[600],
+              height: 1.5,
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 40),
+          child: Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFF3E0),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: Colors.orange.withOpacity(0.3),
+              ),
+            ),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.lightbulb_outline,
+                  color: Colors.orange,
+                  size: 24,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'Tip: Hold your device steady when capturing for better results.',
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: Colors.orange[800],
+                      height: 1.4,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 30),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 40),
+          child: SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: _retakeScan,
+              icon: const Icon(Icons.camera_alt),
+              label: const Text('Re-capture'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.orange,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAnalyzingView() {
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(30),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                Color(0xFF0066CC),
+                Color(0xFF00B4D8),
+              ],
+            ),
+            shape: BoxShape.circle,
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFF0066CC).withOpacity(0.3),
+                blurRadius: 20,
+                offset: const Offset(0, 10),
+              ),
+            ],
+          ),
+          child: const SizedBox(
+            width: 60,
+            height: 60,
+            child: CircularProgressIndicator(
+              color: Colors.white,
+              strokeWidth: 4,
+            ),
+          ),
+        ),
+        const SizedBox(height: 30),
+        const Text(
+          'Analyzing Fish...',
+          style: TextStyle(
+            fontSize: 24,
+            fontWeight: FontWeight.bold,
+            color: Color(0xFF1A1A1A),
+          ),
+        ),
+        const SizedBox(height: 12),
+        const Text(
+          'AI is measuring size and determining\nfeed stage',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 15,
+            color: Colors.grey,
+            height: 1.5,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildErrorView() {
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(30),
+          decoration: BoxDecoration(
+            color: Colors.red.withOpacity(0.1),
+            shape: BoxShape.circle,
+          ),
+          child: const Icon(
+            Icons.error_outline,
+            color: Colors.red,
+            size: 60,
+          ),
+        ),
+        const SizedBox(height: 30),
+        const Text(
+          'Analysis Failed',
+          style: TextStyle(
+            fontSize: 24,
+            fontWeight: FontWeight.bold,
+            color: Color(0xFF1A1A1A),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 40),
+          child: Text(
+            _errorMessage,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontSize: 15,
+              color: Colors.grey,
+              height: 1.5,
+            ),
+          ),
+        ),
+        const SizedBox(height: 30),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 40),
+          child: SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: _analyzeImage,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Try Again'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF0066CC),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildResultsView() {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Success Header
+          Center(
+            child: Column(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE8F5E9),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.check_circle,
+                    color: Color(0xFF4CAF50),
+                    size: 48,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                const Text(
+                  'Analysis Complete!',
+                  style: TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF1A1A1A),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '${_analysisResults['confidence']}% Confidence',
+                  style: TextStyle(
+                    fontSize: 15,
+                    color: Colors.grey[600],
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 30),
+
+          // Size and Stage Cards
+          Row(
+            children: [
+              Expanded(
+                child: _buildInfoCard(
+                  icon: Icons.straighten,
+                  label: 'Fish Size',
+                  value: '${_analysisResults['size']} cm',
+                  color: const Color(0xFF0066CC),
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: _buildInfoCard(
+                  icon: Icons.layers,
+                  label: 'Growth Stage',
+                  value: _analysisResults['stage'],
+                  color: const Color(0xFF00B4D8),
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 24),
+
+          // Feed Recommendations
+          const Text(
+            'Feed Recommendations',
+            style: TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.bold,
+              color: Color(0xFF1A1A1A),
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          _buildRecommendationCard(
+            icon: Icons.fastfood,
+            title: 'Feed Type',
+            value: _analysisResults['feedType'],
+            color: const Color(0xFFFF6B35),
+          ),
+          
+          const SizedBox(height: 12),
+          
+          _buildRecommendationCard(
+            icon: Icons.scale,
+            title: 'Amount',
+            value: _analysisResults['feedAmount'],
+            color: const Color(0xFF9C27B0),
+          ),
+          
+          const SizedBox(height: 12),
+          
+          _buildRecommendationCard(
+            icon: Icons.schedule,
+            title: 'Frequency',
+            value: _analysisResults['feedFrequency'],
+            color: const Color(0xFF4CAF50),
+          ),
+
+          const SizedBox(height: 24),
+
+          // Additional Tips
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF3F7FF),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: const Color(0xFF0066CC).withOpacity(0.2),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.lightbulb_outline,
+                      color: const Color(0xFF0066CC),
+                      size: 20,
+                    ),
+                    const SizedBox(width: 8),
+                    const Text(
+                      'Tips & Insights',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF1A1A1A),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                ...(_analysisResults['recommendations'] as List).map<Widget>((tip) {
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          margin: const EdgeInsets.only(top: 6),
+                          width: 6,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0066CC),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            tip,
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: Colors.grey[700],
+                              height: 1.5,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }).toList(),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 24),
+
+          // Action Buttons
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _retakeScan,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Retake'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF0066CC),
+                    side: const BorderSide(
+                      color: Color(0xFF0066CC),
+                      width: 2,
+                    ),
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: ElevatedButton.icon(
+                  onPressed: _saveResults,
+                  icon: const Icon(Icons.save),
+                  label: const Text('Save'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF0066CC),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    elevation: 0,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          
+          const SizedBox(height: 20),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildInfoCard({
+    required IconData icon,
+    required String label,
+    required String value,
+    required Color color,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: color.withOpacity(0.3),
+          width: 2,
+        ),
+      ),
+      child: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: color.withOpacity(0.1),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(icon, color: color, size: 28),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            value,
+            style: const TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.bold,
+              color: Color(0xFF1A1A1A),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 13,
+              color: Colors.grey[600],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRecommendationCard({
+    required IconData icon,
+    required String title,
+    required String value,
+    required Color color,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: Colors.grey[200]!,
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: color.withOpacity(0.1),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(icon, color: color, size: 24),
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: Colors.grey[600],
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  value,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF1A1A1A),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
