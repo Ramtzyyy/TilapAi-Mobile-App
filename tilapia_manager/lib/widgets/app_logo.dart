@@ -8,12 +8,18 @@ import 'package:flutter/material.dart';
 class AppLogo extends StatelessWidget {
   final double size;
   final bool showText;
+  final Color? tintColor;
 
-  const AppLogo({super.key, this.size = 100, this.showText = false});
+  const AppLogo({
+    super.key,
+    this.size = 100,
+    this.showText = false,
+    this.tintColor,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final logo = Image.asset(
+    final logoImage = Image.asset(
       'assets/logo.png',
       width: size,
       height: size,
@@ -30,6 +36,13 @@ class AppLogo extends StatelessWidget {
         );
       },
     );
+
+    final logo = tintColor == null
+        ? logoImage
+        : ColorFiltered(
+            colorFilter: ColorFilter.mode(tintColor!, BlendMode.srcIn),
+            child: logoImage,
+          );
 
     return Column(
       mainAxisSize: MainAxisSize.min,

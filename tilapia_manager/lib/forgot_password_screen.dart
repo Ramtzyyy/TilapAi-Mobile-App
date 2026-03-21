@@ -54,8 +54,8 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final Color brandColor = const Color(0xFF4B33A8);
-    final Color accentBlue = const Color(0xFF0B3D91);
+    final Color brandColor = const Color(0xFF0066CC);
+    final Color accentBlue = const Color(0xFF00B4D8);
     final keyboardVisible = MediaQuery.of(context).viewInsets.bottom > 0;
 
     return Scaffold(
@@ -75,7 +75,11 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Center(child: AppLogo(size: keyboardVisible ? 120 : 180)),
+                Center(
+                  child: AppLogo(
+                    size: keyboardVisible ? 120 : 180,
+                  ),
+                ),
                 const SizedBox(height: 12),
                 Text(
                   'Forgot Password',

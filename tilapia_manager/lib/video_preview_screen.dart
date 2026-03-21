@@ -6,6 +6,9 @@ import 'package:tilapia_manager/services/tilapia_detector.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:tilapia_manager/services/network_resilience.dart';
+import 'package:tilapia_manager/services/pending_scan_queue.dart';
+import 'package:tilapia_manager/services/performance_diagnostics.dart';
 
 class VideoPreviewScreen extends StatefulWidget {
   final String videoPath;
@@ -90,8 +93,13 @@ class _VideoPreviewScreenState extends State<VideoPreviewScreen> {
     // Pause video during extraction
     await _videoController.pause();
 
-    // Extract up to 10 frames evenly distributed across the video
-    const int maxFrames = 10;
+    // Adaptive extraction budget: fewer frames keeps UI responsive on low-end devices.
+    final int durationSeconds = duration.inSeconds;
+    final int maxFrames = durationSeconds <= 3
+      ? 4
+      : durationSeconds <= 5
+        ? 6
+        : 8;
     final int totalMs = duration.inMilliseconds;
     // Avoid first/last 5% to skip blank start/end frames
     final int startMs = (totalMs * 0.05).round();
@@ -118,8 +126,8 @@ class _VideoPreviewScreenState extends State<VideoPreviewScreen> {
           video: widget.videoPath,
           thumbnailPath: frameDir.path,
           imageFormat: ImageFormat.JPEG,
-          maxHeight: 640,
-          quality: 85,
+          maxHeight: 480,
+          quality: 75,
           timeMs: positionMs,
         );
 
@@ -135,6 +143,10 @@ class _VideoPreviewScreenState extends State<VideoPreviewScreen> {
   }
 
   Future<void> _extractAndAnalyze() async {
+    final totalStopwatch = Stopwatch()..start();
+    final extractionStopwatch = Stopwatch();
+    final inferenceStopwatch = Stopwatch();
+
     setState(() {
       _isExtracting = true;
       _isAnalyzing = false;
@@ -145,7 +157,9 @@ class _VideoPreviewScreenState extends State<VideoPreviewScreen> {
 
     try {
       // Step 1: Extract frames
+      extractionStopwatch.start();
       _framePaths = await _extractFrames();
+      extractionStopwatch.stop();
 
       if (_framePaths.isEmpty) {
         throw Exception(
@@ -163,6 +177,7 @@ class _VideoPreviewScreenState extends State<VideoPreviewScreen> {
       });
 
       // Step 2: Load model
+      inferenceStopwatch.start();
       await _detector.loadModel();
 
       setState(() {
@@ -172,6 +187,16 @@ class _VideoPreviewScreenState extends State<VideoPreviewScreen> {
 
       // Step 3: Run multi-frame analysis
       final results = await _detector.detectFishFromFrames(_framePaths);
+      inferenceStopwatch.stop();
+      totalStopwatch.stop();
+
+      PerformanceDiagnostics.record(
+        source: 'video',
+        framesExtracted: _framePaths.length,
+        extractionMs: extractionStopwatch.elapsedMilliseconds,
+        inferenceMs: inferenceStopwatch.elapsedMilliseconds,
+        totalMs: totalStopwatch.elapsedMilliseconds,
+      );
 
       setState(() {
         _analysisResults = results;
@@ -213,13 +238,41 @@ class _VideoPreviewScreenState extends State<VideoPreviewScreen> {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return;
 
-    // Fetch user's ponds
-    final pondsSnapshot = await FirebaseFirestore.instance
-        .collection('users')
-        .doc(uid)
-        .collection('ponds')
-        .orderBy('name')
-        .get();
+    late QuerySnapshot<Map<String, dynamic>> pondsSnapshot;
+    try {
+      // Fetch user's ponds
+      pondsSnapshot = await runWithRetry(
+        () => FirebaseFirestore.instance
+            .collection('users')
+            .doc(uid)
+            .collection('ponds')
+            .orderBy('name')
+            .get(),
+      );
+    } catch (e) {
+      if (mounted) {
+        final message = friendlyFirestoreMessage(
+          e,
+          fallback: 'Unable to load ponds. Please try again.',
+        );
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(message),
+            backgroundColor: Colors.red,
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+            action: SnackBarAction(
+              label: 'Retry',
+              textColor: Colors.white,
+              onPressed: _saveResults,
+            ),
+          ),
+        );
+      }
+      return;
+    }
 
     if (pondsSnapshot.docs.isEmpty) {
       if (mounted) {
@@ -272,9 +325,15 @@ class _VideoPreviewScreenState extends State<VideoPreviewScreen> {
 
     if (selectedPond == null) return;
 
+    String? imageUrl;
     try {
+      final pondRef = FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .collection('ponds')
+          .doc(selectedPond['id']);
+
       // Save best frame locally
-      String? imageUrl;
       try {
         final bestFramePath = _analysisResults['bestFramePath'] as String?;
         if (bestFramePath != null) {
@@ -291,13 +350,7 @@ class _VideoPreviewScreenState extends State<VideoPreviewScreen> {
       }
 
       // Save scan results under the selected pond
-      await FirebaseFirestore.instance
-          .collection('users')
-          .doc(uid)
-          .collection('ponds')
-          .doc(selectedPond['id'])
-          .collection('scans')
-          .add({
+      final scanPayload = {
         'size': _analysisResults['size'],
         'confidence': _analysisResults['confidence'],
         'stage': _analysisResults['stage'],
@@ -311,8 +364,38 @@ class _VideoPreviewScreenState extends State<VideoPreviewScreen> {
         'pondName': selectedPond['name'],
         'scanType': 'video',
         'framesAnalyzed': _analysisResults['framesAnalyzed'],
-        'scannedAt': FieldValue.serverTimestamp(),
-      });
+      };
+
+      final scanRef = await runWithRetry(
+        () => pondRef.collection('scans').add({
+          ...scanPayload,
+          'scannedAt': FieldValue.serverTimestamp(),
+        }),
+      );
+
+      final latestScanPayload = {
+        'size': _analysisResults['size'],
+        'confidence': _analysisResults['confidence'],
+        'stage': _analysisResults['stage'],
+        'stageNumber': _analysisResults['stageNumber'],
+        'feedType': _analysisResults['feedType'],
+        'scanType': 'video',
+        'framesAnalyzed': _analysisResults['framesAnalyzed'],
+        'imageUrl': imageUrl,
+      };
+
+      await runWithRetry(
+        () => pondRef.set({
+          'latestScan': {
+            'scanId': scanRef.id,
+            ...latestScanPayload,
+            'scannedAt': FieldValue.serverTimestamp(),
+          },
+        }, SetOptions(merge: true)),
+      );
+
+      // Best effort: flush any previously queued scan saves now that we are online.
+      await PendingScanQueue.processPending(uid);
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -329,14 +412,85 @@ class _VideoPreviewScreenState extends State<VideoPreviewScreen> {
       }
     } catch (e) {
       debugPrint('Error saving results: $e');
+      if (isLikelyNetworkError(e)) {
+        try {
+          final queueScanPayload = {
+            'size': _analysisResults['size'],
+            'confidence': _analysisResults['confidence'],
+            'stage': _analysisResults['stage'],
+            'stageNumber': _analysisResults['stageNumber'],
+            'feedType': _analysisResults['feedType'],
+            'feedAmount': _analysisResults['feedAmount'],
+            'feedFrequency': _analysisResults['feedFrequency'],
+            'nextStage': _analysisResults['nextStage'],
+            'daysToNextStage': _analysisResults['daysToNextStage'],
+            'imageUrl': imageUrl,
+            'pondName': selectedPond['name'],
+            'scanType': 'video',
+            'framesAnalyzed': _analysisResults['framesAnalyzed'],
+          };
+
+          final queueLatestPayload = {
+            'size': _analysisResults['size'],
+            'confidence': _analysisResults['confidence'],
+            'stage': _analysisResults['stage'],
+            'stageNumber': _analysisResults['stageNumber'],
+            'feedType': _analysisResults['feedType'],
+            'scanType': 'video',
+            'framesAnalyzed': _analysisResults['framesAnalyzed'],
+            'imageUrl': imageUrl,
+          };
+
+          await PendingScanQueue.enqueue(
+            uid,
+            PendingScanJob(
+              pondId: selectedPond['id'] as String,
+              pondName: (selectedPond['name'] as String?) ?? 'Unknown Pond',
+              scanType: 'video',
+              queuedAtEpochMs: DateTime.now().millisecondsSinceEpoch,
+              scanData: queueScanPayload,
+              latestScanData: queueLatestPayload,
+            ),
+          );
+
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: const Text(
+                  'No internet. Video scan was queued and will sync automatically when online.',
+                ),
+                backgroundColor: Colors.orange,
+                behavior: SnackBarBehavior.floating,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+            );
+            Navigator.pushNamedAndRemoveUntil(context, '/home', (route) => false);
+          }
+          return;
+        } catch (queueError) {
+          debugPrint('Failed to queue pending video scan: $queueError');
+        }
+      }
+
       if (mounted) {
+        final message = friendlyFirestoreMessage(
+          e,
+          fallback: 'Failed to save results. Please try again.',
+        );
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Failed to save: ${e.toString()}'),
+            content: Text(message),
             backgroundColor: Colors.red,
             behavior: SnackBarBehavior.floating,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(10),
+            ),
+            action: SnackBarAction(
+              label: 'Retry',
+              textColor: Colors.white,
+              onPressed: _saveResults,
             ),
           ),
         );

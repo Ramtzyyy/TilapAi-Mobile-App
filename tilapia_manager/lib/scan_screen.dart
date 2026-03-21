@@ -1,6 +1,24 @@
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+enum CaptureProfile {
+  auto,
+  highQuality,
+  performance,
+}
+
+class _CaptureSettings {
+  final int imageQuality;
+  final double maxWidth;
+  final double maxHeight;
+
+  const _CaptureSettings({
+    required this.imageQuality,
+    required this.maxWidth,
+    required this.maxHeight,
+  });
+}
+
 class ScanScreen extends StatefulWidget {
   const ScanScreen({super.key});
 
@@ -11,6 +29,45 @@ class ScanScreen extends StatefulWidget {
 class _ScanScreenState extends State<ScanScreen> {
   final ImagePicker _picker = ImagePicker();
   int _selectedIndex = 1; // Scan tab is selected
+  CaptureProfile _captureProfile = CaptureProfile.auto;
+
+  _CaptureSettings _resolveCaptureSettings() {
+    if (_captureProfile == CaptureProfile.highQuality) {
+      return const _CaptureSettings(
+        imageQuality: 88,
+        maxWidth: 2048,
+        maxHeight: 2048,
+      );
+    }
+
+    if (_captureProfile == CaptureProfile.performance) {
+      return const _CaptureSettings(
+        imageQuality: 75,
+        maxWidth: 1280,
+        maxHeight: 1280,
+      );
+    }
+
+    // Auto mode: simple heuristic that favors smoother capture on smaller devices.
+    final mediaQuery = MediaQuery.of(context);
+    final shortestSide = mediaQuery.size.shortestSide;
+    final devicePixelRatio = mediaQuery.devicePixelRatio;
+    final lowTierHint = shortestSide <= 360 || devicePixelRatio <= 2.0;
+
+    if (lowTierHint) {
+      return const _CaptureSettings(
+        imageQuality: 75,
+        maxWidth: 1280,
+        maxHeight: 1280,
+      );
+    }
+
+    return const _CaptureSettings(
+      imageQuality: 82,
+      maxWidth: 1920,
+      maxHeight: 1920,
+    );
+  }
 
   void _onNavBarTap(int index) {
     setState(() {
@@ -156,11 +213,12 @@ class _ScanScreenState extends State<ScanScreen> {
 
   Future<void> _captureImage(ImageSource source) async {
     try {
+      final settings = _resolveCaptureSettings();
       final XFile? image = await _picker.pickImage(
         source: source,
-        imageQuality: 100,
-        maxWidth: 4096,
-        maxHeight: 4096,
+        imageQuality: settings.imageQuality,
+        maxWidth: settings.maxWidth,
+        maxHeight: settings.maxHeight,
       );
 
       if (image != null) {
@@ -391,6 +449,73 @@ class _ScanScreenState extends State<ScanScreen> {
                                     elevation: 0,
                                   ),
                                 ),
+                              ),
+                            ],
+                          ),
+                        ),
+
+                        const SizedBox(height: 16),
+
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(16),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withOpacity(0.04),
+                                blurRadius: 10,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Capture Mode',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF1A1A1A),
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              const Text(
+                                'Auto balances quality and speed. Use Performance for low-end phones.',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: Color(0xFF666666),
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  ChoiceChip(
+                                    label: const Text('Auto'),
+                                    selected: _captureProfile == CaptureProfile.auto,
+                                    onSelected: (_) {
+                                      setState(() => _captureProfile = CaptureProfile.auto);
+                                    },
+                                  ),
+                                  ChoiceChip(
+                                    label: const Text('High quality'),
+                                    selected: _captureProfile == CaptureProfile.highQuality,
+                                    onSelected: (_) {
+                                      setState(() => _captureProfile = CaptureProfile.highQuality);
+                                    },
+                                  ),
+                                  ChoiceChip(
+                                    label: const Text('Performance'),
+                                    selected: _captureProfile == CaptureProfile.performance,
+                                    onSelected: (_) {
+                                      setState(() => _captureProfile = CaptureProfile.performance);
+                                    },
+                                  ),
+                                ],
                               ),
                             ],
                           ),

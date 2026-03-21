@@ -74,6 +74,7 @@ flutter:
   # Add your app logo here. Put the image at `assets/logo.png`.
   assets:
     - assets/logo.png
+    - assets/logo_1.png
     - assets/model/tilapia.tflite
 
   # To add assets to your application, add an assets section, like this:

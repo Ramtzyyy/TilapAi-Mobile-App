@@ -6,6 +6,10 @@ import 'package:tflite_flutter/tflite_flutter.dart';
 
 /// Service class for TensorFlow Lite fish detection and size estimation
 class TilapiaDetector {
+  // Shared interpreter cache reused across detector instances/screens.
+  static Interpreter? _sharedInterpreter;
+  static Future<Interpreter>? _sharedLoadFuture;
+
   Interpreter? _interpreter;
   bool _isModelLoaded = false;
 
@@ -35,13 +39,29 @@ static const List<double> classSizes = [
 
   /// Load the TFLite model
   Future<void> loadModel() async {
+    if (_isModelLoaded && _interpreter != null) {
+      return;
+    }
+
     try {
-      _interpreter = await Interpreter.fromAsset('assets/model/tilapia.tflite');
+      if (_sharedInterpreter != null) {
+        _interpreter = _sharedInterpreter;
+        _isModelLoaded = true;
+        print('TFLite model reused from cache');
+        return;
+      }
+
+      _sharedLoadFuture ??= Interpreter.fromAsset('assets/model/tilapia.tflite');
+      _sharedInterpreter = await _sharedLoadFuture;
+      _sharedLoadFuture = null;
+
+      _interpreter = _sharedInterpreter;
       _isModelLoaded = true;
       print('TFLite model loaded successfully');
       print('Model input shape: ${_interpreter?.getInputTensors()}');
       print('Model output shape: ${_interpreter?.getOutputTensors()}');
     } catch (e) {
+      _sharedLoadFuture = null;
       print('Error loading TFLite model: $e');
       _isModelLoaded = false;
       rethrow;
@@ -116,27 +136,17 @@ static const List<double> classSizes = [
       // Fix EXIF orientation (camera photos are often stored rotated)
       image = img.bakeOrientation(image);
 
-      // Preprocess the image
-      var input = _preprocessImage(image);
+      // Orientation robustness: classify across rotations and keep the
+      // highest-confidence result so portrait/landscape shots are consistent.
+      final classification = _classifyImageWithRotationSearch(
+        image,
+        const [0, 90, 180, 270],
+      );
 
-      // Prepare output buffer — shape [1, 5] for 5 classes
-      var output = List.filled(numClasses, 0.0).reshape([1, numClasses]);
-
-      // Run inference
-      _interpreter!.run(input, output);
-
-      // Get scores for each class
-      List<double> scores = List<double>.from(output[0]);
-
-      // Find the class with the highest confidence
-      int detectedClass = 0;
-      double maxScore = scores[0];
-      for (int i = 1; i < scores.length; i++) {
-        if (scores[i] > maxScore) {
-          maxScore = scores[i];
-          detectedClass = i;
-        }
-      }
+      final int detectedClass = classification['classIndex'] as int;
+      final double maxScore = classification['confidence'] as double;
+      final List<double> scores =
+          List<double>.from(classification['scores'] as List<double>);
 
       double confidence = maxScore * 100;
       double predictedSize = classSizes[detectedClass];
@@ -322,6 +332,43 @@ static const List<double> classSizes = [
     };
   }
 
+  Map<String, dynamic> _classifyImageWithRotationSearch(
+    img.Image image,
+    List<int> rotationAngles,
+  ) {
+    Map<String, dynamic>? bestResult;
+
+    for (final angle in rotationAngles) {
+      final img.Image candidate;
+      switch (angle % 360) {
+        case 90:
+          candidate = img.copyRotate(image, angle: 90);
+          break;
+        case 180:
+          candidate = img.copyRotate(image, angle: 180);
+          break;
+        case 270:
+          candidate = img.copyRotate(image, angle: 270);
+          break;
+        default:
+          candidate = image;
+          break;
+      }
+
+      final result = _classifyImage(candidate);
+      if (bestResult == null ||
+          (result['confidence'] as double) >
+              (bestResult['confidence'] as double)) {
+        bestResult = {
+          ...result,
+          'rotationDegrees': angle % 360,
+        };
+      }
+    }
+
+    return bestResult!;
+  }
+
   /// Analyze multiple frames extracted from a video and aggregate results.
   /// [framePaths] is a list of image file paths (frames extracted from video).
   /// Returns the best aggregated result using majority voting + confidence.
@@ -353,7 +400,7 @@ static const List<double> classSizes = [
         // Fix EXIF orientation for video frame thumbnails
         image = img.bakeOrientation(image);
 
-        final result = _classifyImage(image);
+        final result = _classifyImageWithRotationSearch(image, const [0, 90]);
         int classIdx = result['classIndex'];
         double conf = result['confidence'];
 
@@ -438,8 +485,15 @@ static const List<double> classSizes = [
 
   /// Clean up resources
   void dispose() {
-    _interpreter?.close();
+    // Keep shared interpreter alive for fast subsequent scans.
     _interpreter = null;
     _isModelLoaded = false;
+  }
+
+  /// Optional hard cleanup for app shutdown/testing.
+  static void disposeSharedModel() {
+    _sharedInterpreter?.close();
+    _sharedInterpreter = null;
+    _sharedLoadFuture = null;
   }
 }

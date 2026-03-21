@@ -32,8 +32,10 @@ class _LoginScreenState extends State<LoginScreen> {
         password: _passwordController.text.trim(),
       );
 
+      if (!mounted) return;
       Navigator.pushReplacementNamed(context, "/home");
     } on FirebaseAuthException catch (e) {
+      if (!mounted) return;
       String message;
       switch (e.code) {
         case 'user-not-found':
@@ -57,6 +59,7 @@ class _LoginScreenState extends State<LoginScreen> {
         ),
       );
     } catch (_) {
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: const Text('Something went wrong. Try again later.'),
@@ -65,7 +68,9 @@ class _LoginScreenState extends State<LoginScreen> {
         ),
       );
     } finally {
-      setState(() => _isLoading = false);
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
     }
   }
 
@@ -98,9 +103,9 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget build(BuildContext context) {
     final keyboardVisible = MediaQuery.of(context).viewInsets.bottom > 0;
     // Brand color sampled from the logo (adjust if you want a different shade)
-  final Color brandColor = const Color(0xFF4B33A8);
+  final Color brandColor = const Color(0xFF0066CC);
   // Secondary accent: dark blue requested by user
-  final Color accentBlue = const Color(0xFF0B3D91);
+  final Color accentBlue = const Color(0xFF00B4D8);
 
     return Scaffold(
       backgroundColor: Colors.white,

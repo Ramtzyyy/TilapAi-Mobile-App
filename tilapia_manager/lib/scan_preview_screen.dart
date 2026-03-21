@@ -1,9 +1,14 @@
 import 'package:flutter/material.dart';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:tilapia_manager/services/tilapia_detector.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:tilapia_manager/services/network_resilience.dart';
+import 'package:tilapia_manager/services/pending_scan_queue.dart';
+import 'package:tilapia_manager/services/performance_diagnostics.dart';
+import 'package:image/image.dart' as img;
 
 class ScanPreviewScreen extends StatefulWidget {
   final String imagePath;
@@ -30,10 +35,25 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
   
   // TFLite detector instance
   final TilapiaDetector _detector = TilapiaDetector();
+  String? _previewImagePath;
+
+  int _previewCacheWidth(BuildContext context) {
+    final mediaQuery = MediaQuery.of(context);
+    final target = (mediaQuery.size.width * mediaQuery.devicePixelRatio).round();
+    return target.clamp(720, 1600);
+  }
+
+  int _previewCacheHeight(BuildContext context) {
+    final mediaQuery = MediaQuery.of(context);
+    final target =
+        (mediaQuery.size.height * mediaQuery.devicePixelRatio * 0.45).round();
+    return target.clamp(720, 1600);
+  }
 
   @override
   void initState() {
     super.initState();
+    _preparePreviewImage();
     // Auto-analyze after loading the model
     _initializeAndAnalyze();
   }
@@ -41,10 +61,67 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
   @override
   void dispose() {
     _detector.dispose();
+    final path = _previewImagePath;
+    if (path != null && path != widget.imagePath) {
+      try {
+        File(path).deleteSync();
+      } catch (_) {}
+    }
     super.dispose();
   }
 
+  Future<void> _preparePreviewImage() async {
+    try {
+      final sourceFile = File(widget.imagePath);
+      final bytes = await sourceFile.readAsBytes();
+      img.Image? decoded = img.decodeImage(bytes);
+      if (decoded == null) {
+        return;
+      }
+
+      decoded = img.bakeOrientation(decoded);
+
+      // Keep preview pixels bounded to reduce rendering decode pressure.
+      const int maxLongEdge = 1400;
+      final int sourceLongEdge =
+          decoded.width > decoded.height ? decoded.width : decoded.height;
+
+      img.Image previewImage = decoded;
+      if (sourceLongEdge > maxLongEdge) {
+        final double scale = maxLongEdge / sourceLongEdge;
+        previewImage = img.copyResize(
+          decoded,
+          width: (decoded.width * scale).round(),
+          height: (decoded.height * scale).round(),
+          interpolation: img.Interpolation.linear,
+        );
+      }
+
+      final Uint8List encoded = Uint8List.fromList(
+        img.encodeJpg(previewImage, quality: 78),
+      );
+      final tempDir = await getTemporaryDirectory();
+      final previewFile = File(
+        '${tempDir.path}/scan_preview_${DateTime.now().millisecondsSinceEpoch}.jpg',
+      );
+      await previewFile.writeAsBytes(encoded, flush: true);
+
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        _previewImagePath = previewFile.path;
+      });
+    } catch (e) {
+      debugPrint('Preview thumbnail generation failed: $e');
+    }
+  }
+
   Future<void> _initializeAndAnalyze() async {
+    final totalStopwatch = Stopwatch()..start();
+    final inferenceStopwatch = Stopwatch();
+
     setState(() {
       _isAnalyzing = true;
       _hasError = false;
@@ -53,9 +130,20 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
     try {
       // Load the TFLite model
       await _detector.loadModel();
-      
+
       // Run inference on the captured image
+      inferenceStopwatch.start();
       final results = await _detector.detectFish(widget.imagePath);
+      inferenceStopwatch.stop();
+      totalStopwatch.stop();
+
+      PerformanceDiagnostics.record(
+        source: 'image',
+        framesExtracted: 1,
+        extractionMs: 0,
+        inferenceMs: inferenceStopwatch.elapsedMilliseconds,
+        totalMs: totalStopwatch.elapsedMilliseconds,
+      );
       
       if (results['isNotTilapia'] == true) {
         setState(() {
@@ -123,13 +211,41 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return;
 
-    // Fetch user's ponds
-    final pondsSnapshot = await FirebaseFirestore.instance
-        .collection('users')
-        .doc(uid)
-        .collection('ponds')
-        .orderBy('name')
-        .get();
+    late QuerySnapshot<Map<String, dynamic>> pondsSnapshot;
+    try {
+      // Fetch user's ponds
+      pondsSnapshot = await runWithRetry(
+        () => FirebaseFirestore.instance
+            .collection('users')
+            .doc(uid)
+            .collection('ponds')
+            .orderBy('name')
+            .get(),
+      );
+    } catch (e) {
+      if (mounted) {
+        final message = friendlyFirestoreMessage(
+          e,
+          fallback: 'Unable to load ponds. Please try again.',
+        );
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(message),
+            backgroundColor: Colors.red,
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+            action: SnackBarAction(
+              label: 'Retry',
+              textColor: Colors.white,
+              onPressed: _saveResults,
+            ),
+          ),
+        );
+      }
+      return;
+    }
 
     if (pondsSnapshot.docs.isEmpty) {
       if (mounted) {
@@ -182,9 +298,15 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
 
     if (selectedPond == null) return;
 
+    String? imageUrl;
     try {
+      final pondRef = FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .collection('ponds')
+          .doc(selectedPond['id']);
+
       // Save image locally
-      String? imageUrl;
       try {
         final imageFile = File(widget.imagePath);
         final appDir = await getApplicationDocumentsDirectory();
@@ -198,13 +320,7 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
       }
 
       // Save scan results under the selected pond
-      await FirebaseFirestore.instance
-          .collection('users')
-          .doc(uid)
-          .collection('ponds')
-          .doc(selectedPond['id'])
-          .collection('scans')
-          .add({
+      final scanPayload = {
         'size': _analysisResults['size'],
         'confidence': _analysisResults['confidence'],
         'stage': _analysisResults['stage'],
@@ -216,8 +332,36 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
         'daysToNextStage': _analysisResults['daysToNextStage'],
         'imageUrl': imageUrl,
         'pondName': selectedPond['name'],
-        'scannedAt': FieldValue.serverTimestamp(),
-      });
+      };
+
+      final scanRef = await runWithRetry(
+        () => pondRef.collection('scans').add({
+          ...scanPayload,
+          'scannedAt': FieldValue.serverTimestamp(),
+        }),
+      );
+
+      final latestScanPayload = {
+        'size': _analysisResults['size'],
+        'confidence': _analysisResults['confidence'],
+        'stage': _analysisResults['stage'],
+        'stageNumber': _analysisResults['stageNumber'],
+        'feedType': _analysisResults['feedType'],
+        'imageUrl': imageUrl,
+      };
+
+      await runWithRetry(
+        () => pondRef.set({
+          'latestScan': {
+            'scanId': scanRef.id,
+            ...latestScanPayload,
+            'scannedAt': FieldValue.serverTimestamp(),
+          },
+        }, SetOptions(merge: true)),
+      );
+
+      // Best effort: flush any previously queued scan saves now that we are online.
+      await PendingScanQueue.processPending(uid);
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -239,14 +383,86 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
       }
     } catch (e) {
       debugPrint('Error saving results: $e');
+      if (isLikelyNetworkError(e)) {
+        try {
+          final queueScanPayload = {
+            'size': _analysisResults['size'],
+            'confidence': _analysisResults['confidence'],
+            'stage': _analysisResults['stage'],
+            'stageNumber': _analysisResults['stageNumber'],
+            'feedType': _analysisResults['feedType'],
+            'feedAmount': _analysisResults['feedAmount'],
+            'feedFrequency': _analysisResults['feedFrequency'],
+            'nextStage': _analysisResults['nextStage'],
+            'daysToNextStage': _analysisResults['daysToNextStage'],
+            'imageUrl': imageUrl,
+            'pondName': selectedPond['name'],
+          };
+
+          final queueLatestPayload = {
+            'size': _analysisResults['size'],
+            'confidence': _analysisResults['confidence'],
+            'stage': _analysisResults['stage'],
+            'stageNumber': _analysisResults['stageNumber'],
+            'feedType': _analysisResults['feedType'],
+            'imageUrl': imageUrl,
+          };
+
+          await PendingScanQueue.enqueue(
+            uid,
+            PendingScanJob(
+              pondId: selectedPond['id'] as String,
+              pondName: (selectedPond['name'] as String?) ?? 'Unknown Pond',
+              scanType: 'image',
+              queuedAtEpochMs: DateTime.now().millisecondsSinceEpoch,
+              scanData: queueScanPayload,
+              latestScanData: queueLatestPayload,
+            ),
+          );
+
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: const Text(
+                  'No internet. Scan was queued and will sync automatically when online.',
+                ),
+                backgroundColor: Colors.orange,
+                behavior: SnackBarBehavior.floating,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+            );
+
+            Navigator.pushNamedAndRemoveUntil(
+              context,
+              '/home',
+              (route) => false,
+            );
+          }
+          return;
+        } catch (queueError) {
+          debugPrint('Failed to queue pending scan: $queueError');
+        }
+      }
+
       if (mounted) {
+        final message = friendlyFirestoreMessage(
+          e,
+          fallback: 'Failed to save results. Please try again.',
+        );
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Failed to save: ${e.toString()}'),
+            content: Text(message),
             backgroundColor: Colors.red,
             behavior: SnackBarBehavior.floating,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(10),
+            ),
+            action: SnackBarAction(
+              label: 'Retry',
+              textColor: Colors.white,
+              onPressed: _saveResults,
             ),
           ),
         );
@@ -306,8 +522,11 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(20),
                   child: Image.file(
-                    File(widget.imagePath),
+                    File(_previewImagePath ?? widget.imagePath),
                     fit: BoxFit.cover,
+                    cacheWidth: _previewCacheWidth(context),
+                    cacheHeight: _previewCacheHeight(context),
+                    filterQuality: FilterQuality.low,
                   ),
                 ),
               ),

@@ -56,8 +56,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final Color brandColor = const Color(0xFF4B33A8);
-    final Color accentBlue = const Color(0xFF0B3D91);
+    final Color brandColor = const Color(0xFF0066CC);
+    final Color accentBlue = const Color(0xFF00B4D8);
     final keyboardVisible = MediaQuery.of(context).viewInsets.bottom > 0;
 
     return Scaffold(
@@ -78,7 +78,9 @@ class _SignUpScreenState extends State<SignUpScreen> {
                     children: [
                       const SizedBox(height: 8),
                       Center(
-                        child: AppLogo(size: keyboardVisible ? 120 : 220),
+                        child: AppLogo(
+                          size: keyboardVisible ? 120 : 220,
+                        ),
                       ),
                       const SizedBox(height: 16),
                       Text(
