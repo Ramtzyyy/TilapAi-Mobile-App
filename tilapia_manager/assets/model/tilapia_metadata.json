@@ -1,0 +1,56 @@
+{
+  "model_name": "tilapia",
+  "model_file": "tilapia.tflite",
+  "model_version": "bootstrap-legacy",
+  "training_date_utc": "unknown",
+  "dataset": {
+    "path": "dataset",
+    "validation_split": 0.1,
+    "seed": 42,
+    "class_names": [
+      "Booster",
+      "Finisher",
+      "Fry",
+      "Grower",
+      "Starter"
+    ],
+    "class_index_map": {
+      "Booster": 0,
+      "Finisher": 1,
+      "Fry": 2,
+      "Grower": 3,
+      "Starter": 4
+    }
+  },
+  "input": {
+    "image_size": [
+      224,
+      224
+    ],
+    "num_channels": 3
+  },
+  "runtime_contract": {
+    "classifier_scope": "tilapia_stage_5_class",
+    "confidence_threshold_percent": 60.0,
+    "expected_preprocessing": {
+      "fix_exif_orientation": true,
+      "center_crop_square": true,
+      "resize": [
+        224,
+        224
+      ],
+      "pixel_scale": "raw_0_255",
+      "efficientnet_preprocess_baked_in_model": true,
+      "rotation_search_degrees": [
+        0,
+        90,
+        180,
+        270
+      ]
+    },
+    "notes": [
+      "Bootstrap metadata for existing model. Re-run training script to generate full metrics metadata.",
+      "No explicit non-tilapia class in this version."
+    ]
+  }
+}

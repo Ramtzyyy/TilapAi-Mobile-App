@@ -5,6 +5,8 @@ from tensorflow.keras.callbacks import EarlyStopping, ReduceLROnPlateau
 import matplotlib.pyplot as plt
 import numpy as np
 import os
+import json
+from datetime import datetime, timezone
 
 # ========== CONFIGURATION ==========
 DATASET_DIR = "dataset"          # folder with Fry/, Booster/, etc.
@@ -13,13 +15,15 @@ BATCH_SIZE = 32
 EPOCHS = 30                       # initial training epochs
 FINE_TUNE_EPOCHS = 20             # fine-tuning epochs
 MODEL_NAME = "tilapia"
+HOLDOUT_SPLIT = 0.2               # 20% holdout, later split into val + test
+VAL_FRACTION_OF_HOLDOUT = 0.5     # 10% val + 10% test from full dataset
 
 # ========== 1. LOAD DATASET ==========
 print("Loading dataset...")
 
 train_ds = keras.utils.image_dataset_from_directory(
     DATASET_DIR,
-    validation_split=0.1,
+    validation_split=HOLDOUT_SPLIT,
     subset="training",
     seed=42,
     image_size=IMAGE_SIZE,
@@ -27,15 +31,32 @@ train_ds = keras.utils.image_dataset_from_directory(
     label_mode="int",
 )
 
-val_ds = keras.utils.image_dataset_from_directory(
+holdout_ds = keras.utils.image_dataset_from_directory(
     DATASET_DIR,
-    validation_split=0.1,
+    validation_split=HOLDOUT_SPLIT,
     subset="validation",
     seed=42,
     image_size=IMAGE_SIZE,
     batch_size=BATCH_SIZE,
     label_mode="int",
 )
+
+holdout_batches = int(tf.data.experimental.cardinality(holdout_ds).numpy())
+if holdout_batches < 2:
+    raise ValueError(
+        "Holdout split produced fewer than 2 batches. Increase dataset size or reduce BATCH_SIZE."
+    )
+
+val_batches = max(1, int(round(holdout_batches * VAL_FRACTION_OF_HOLDOUT)))
+if val_batches >= holdout_batches:
+    val_batches = holdout_batches - 1
+
+val_ds = holdout_ds.take(val_batches)
+test_ds = holdout_ds.skip(val_batches)
+
+print(f"Dataset batches -> train: {int(tf.data.experimental.cardinality(train_ds).numpy())}, "
+      f"val: {int(tf.data.experimental.cardinality(val_ds).numpy())}, "
+      f"test: {int(tf.data.experimental.cardinality(test_ds).numpy())}")
 
 class_names = train_ds.class_names
 print(f"Classes found: {class_names}")
@@ -64,6 +85,7 @@ for i, name in enumerate(class_names):
 AUTOTUNE = tf.data.AUTOTUNE
 train_ds = train_ds.cache().shuffle(1000).prefetch(buffer_size=AUTOTUNE)
 val_ds = val_ds.cache().prefetch(buffer_size=AUTOTUNE)
+test_ds = test_ds.cache().prefetch(buffer_size=AUTOTUNE)
 
 # ========== 2. BUILD MODEL (EfficientNetB0) ==========
 print("Building model...")
@@ -171,9 +193,12 @@ history_fine = model.fit(
 )
 
 # ========== 5. EVALUATE ==========
-loss, accuracy = model.evaluate(val_ds)
-print(f"\nFinal Validation Accuracy: {accuracy * 100:.1f}%")
-print(f"Final Validation Loss: {loss:.4f}")
+val_loss, val_accuracy = model.evaluate(val_ds)
+test_loss, test_accuracy = model.evaluate(test_ds)
+print(f"\nFinal Validation Accuracy: {val_accuracy * 100:.1f}%")
+print(f"Final Validation Loss: {val_loss:.4f}")
+print(f"Final Test Accuracy: {test_accuracy * 100:.1f}%")
+print(f"Final Test Loss: {test_loss:.4f}")
 
 # ========== 5b. CONFUSION MATRIX & PER-CLASS REPORT ==========
 print("\nGenerating confusion matrix and per-class metrics...")
@@ -181,7 +206,7 @@ print("\nGenerating confusion matrix and per-class metrics...")
 # Collect all predictions and true labels
 y_true = []
 y_pred = []
-for images, labels in val_ds:
+for images, labels in test_ds:
     predictions = model.predict(images, verbose=0)
     y_pred.extend(np.argmax(predictions, axis=1))
     y_true.extend(labels.numpy())
@@ -256,6 +281,64 @@ with open(output_path, "wb") as f:
 
 print(f"Model saved to: {output_path}")
 print(f"Model size: {len(tflite_model) / 1024 / 1024:.1f} MB")
+
+# ========== 6b. EXPORT MODEL METADATA ==========
+metadata_path = os.path.join("..", "assets", "model", "tilapia_metadata.json")
+metadata = {
+    "model_name": MODEL_NAME,
+    "model_file": "tilapia.tflite",
+    "model_version": datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ"),
+    "training_date_utc": datetime.now(timezone.utc).isoformat(),
+    "dataset": {
+        "path": DATASET_DIR,
+        "holdout_split": HOLDOUT_SPLIT,
+        "validation_fraction_of_holdout": VAL_FRACTION_OF_HOLDOUT,
+        "approx_train_fraction": 1 - HOLDOUT_SPLIT,
+        "approx_validation_fraction": HOLDOUT_SPLIT * VAL_FRACTION_OF_HOLDOUT,
+        "approx_test_fraction": HOLDOUT_SPLIT * (1 - VAL_FRACTION_OF_HOLDOUT),
+        "seed": 42,
+        "class_names": class_names,
+        "class_index_map": {name: i for i, name in enumerate(class_names)},
+    },
+    "input": {
+        "image_size": list(IMAGE_SIZE),
+        "num_channels": 3,
+    },
+    "training": {
+        "batch_size": BATCH_SIZE,
+        "epochs": EPOCHS,
+        "fine_tune_epochs": FINE_TUNE_EPOCHS,
+        "base_model": "EfficientNetB0",
+        "class_weights": {name: float(class_weights_array[i]) for i, name in enumerate(class_names)},
+    },
+    "evaluation": {
+        "validation_accuracy": float(val_accuracy),
+        "validation_loss": float(val_loss),
+        "test_accuracy": float(test_accuracy),
+        "test_loss": float(test_loss),
+    },
+    "runtime_contract": {
+        "classifier_scope": "tilapia_stage_5_class",
+        "confidence_threshold_percent": 60.0,
+        "expected_preprocessing": {
+            "fix_exif_orientation": True,
+            "center_crop_square": True,
+            "resize": [224, 224],
+            "pixel_scale": "raw_0_255",
+            "efficientnet_preprocess_baked_in_model": True,
+            "rotation_search_degrees": [0, 90, 180, 270],
+        },
+        "notes": [
+            "Model predicts stage class, not direct fish length regression.",
+            "No explicit non-tilapia class in this version.",
+        ],
+    },
+}
+
+with open(metadata_path, "w", encoding="utf-8") as f:
+    json.dump(metadata, f, indent=2)
+
+print(f"Model metadata saved to: {metadata_path}")
 
 # ========== 7. PLOT TRAINING RESULTS ==========
 plt.figure(figsize=(12, 4))

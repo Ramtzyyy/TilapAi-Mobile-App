@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
 import 'package:tflite_flutter/tflite_flutter.dart';
@@ -10,6 +11,8 @@ class TilapiaDetector {
   // Shared interpreter cache reused across detector instances/screens.
   static Interpreter? _sharedInterpreter;
   static Future<Interpreter>? _sharedLoadFuture;
+  static Map<String, dynamic>? _sharedModelMetadata;
+  static Future<Map<String, dynamic>?>? _sharedMetadataLoadFuture;
 
   Interpreter? _interpreter;
   bool _isModelLoaded = false;
@@ -37,6 +40,34 @@ static const List<double> classSizes = [
     7.0,   // Starter
 ];
 
+  Future<Map<String, dynamic>?> _loadModelMetadata() async {
+    if (_sharedModelMetadata != null) {
+      return _sharedModelMetadata;
+    }
+
+    try {
+      _sharedMetadataLoadFuture ??= () async {
+        final raw = await rootBundle.loadString('assets/model/tilapia_metadata.json');
+        final decoded = jsonDecode(raw);
+        if (decoded is Map<String, dynamic>) {
+          return decoded;
+        }
+        if (decoded is Map) {
+          return Map<String, dynamic>.from(decoded);
+        }
+        return null;
+      }();
+
+      _sharedModelMetadata = await _sharedMetadataLoadFuture;
+      _sharedMetadataLoadFuture = null;
+      return _sharedModelMetadata;
+    } catch (e) {
+      _sharedMetadataLoadFuture = null;
+      print('Model metadata not loaded: $e');
+      return null;
+    }
+  }
+
   /// Load the TFLite model
   Future<void> loadModel() async {
     if (_isModelLoaded && _interpreter != null) {
@@ -60,6 +91,18 @@ static const List<double> classSizes = [
       print('TFLite model loaded successfully');
       print('Model input shape: ${_interpreter?.getInputTensors()}');
       print('Model output shape: ${_interpreter?.getOutputTensors()}');
+
+      final metadata = await _loadModelMetadata();
+      if (metadata != null) {
+        final version = metadata['model_version'];
+        final date = metadata['training_date_utc'];
+        final runtimeContract = metadata['runtime_contract'];
+        print('Model metadata loaded. version=$version date=$date');
+        if (runtimeContract is Map) {
+          final threshold = runtimeContract['confidence_threshold_percent'];
+          print('Metadata threshold: $threshold');
+        }
+      }
     } catch (e) {
       _sharedLoadFuture = null;
       print('Error loading TFLite model: $e');
