@@ -2,9 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:tilapia_manager/models/pond.dart';
 
 class AnalyticsScreen extends StatefulWidget {
-  const AnalyticsScreen({super.key});
+  const AnalyticsScreen({super.key, this.openFeedCostTools = false});
+
+  final bool openFeedCostTools;
 
   @override
   State<AnalyticsScreen> createState() => _AnalyticsScreenState();
@@ -40,30 +43,397 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   String? _selectedPondId;
   String? _selectedPondName;
   String? _historyPondId; // Filter for history
+  bool _showFeedCostTools = false;
+
+  // Lightweight decision metrics
+  bool _decisionLoading = true;
+  String _fastestPondLabel = 'No scan data yet';
+  String _harvestEtaLabel = 'Need more stage scans';
+  String _underperformingPondLabel = 'No scan data yet';
+  int _stagnationAlertCount = 0;
+  List<String> _stagnationPonds = const [];
+  final Map<String, double> _feedTypeSpend = {
+    'Fry Mash': 0,
+    'Booster': 0,
+    'Starter': 0,
+    'Grower': 0,
+    'Finisher': 0,
+  };
+  double _feedSpendRecent = 0;
 
   @override
   void initState() {
     super.initState();
+    _showFeedCostTools = widget.openFeedCostTools;
     _loadPonds();
   }
 
   Future<void> _loadPonds() async {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return;
+
     final snapshot = await FirebaseFirestore.instance
         .collection('users')
         .doc(uid)
         .collection('ponds')
         .orderBy('name')
         .get();
+
+    final ponds = snapshot.docs
+        .map((doc) => Pond.fromMap(doc.data(), id: doc.id))
+        .toList(growable: false);
+
+    // Keep this bounded so analytics remains responsive on lower-end devices.
+    final historySnapshot = await FirebaseFirestore.instance
+        .collection('feedHistory')
+        .where('uid', isEqualTo: uid)
+        .limit(180)
+        .get();
+
+    final now = DateTime.now();
+    String fastestName = 'No scan data yet';
+    double bestScore = -1;
+    String underperformingName = 'No scan data yet';
+    double worstScore = double.infinity;
+    final List<String> stagnationNames = [];
+    int stageCount = 0;
+    int stageSum = 0;
+
+    for (final pond in ponds) {
+      final latest = pond.latestScan;
+      if (latest == null) {
+        continue;
+      }
+
+      final stage = latest.stageNumber;
+      if (stage > 0) {
+        stageCount++;
+        stageSum += stage;
+      }
+
+      final baseDate = pond.stockedDate ?? pond.createdAt ?? latest.scannedAt ?? now;
+      final ageDays = now.difference(baseDate).inDays;
+      final safeDays = ageDays <= 0 ? 1 : ageDays;
+      final growthScore = latest.size / safeDays;
+
+      if (growthScore > bestScore) {
+        bestScore = growthScore;
+        fastestName = pond.name;
+      }
+      if (growthScore < worstScore) {
+        worstScore = growthScore;
+        underperformingName = pond.name;
+      }
+
+      final lastScanAgeDays = latest.scannedAt == null
+          ? 999
+          : now.difference(latest.scannedAt!).inDays;
+      if (lastScanAgeDays >= 14) {
+        stagnationNames.add(pond.name);
+      }
+    }
+
+    String harvestEtaLabel = 'Need more stage scans';
+    if (stageCount > 0) {
+      final avgStage = stageSum / stageCount;
+      final remainingStages = (5 - avgStage).clamp(0, 5);
+      final etaDays = (remainingStages * 21).round();
+      final etaDate = now.add(Duration(days: etaDays));
+      harvestEtaLabel = '${etaDate.month}/${etaDate.day}/${etaDate.year}';
+    }
+
+    final spend = <String, double>{
+      'Fry Mash': 0,
+      'Booster': 0,
+      'Starter': 0,
+      'Grower': 0,
+      'Finisher': 0,
+    };
+    double recentSpend = 0;
+
+    for (final doc in historySnapshot.docs) {
+      final data = doc.data();
+      final fryMash = _asDouble(data['fryMash']);
+      final booster = _asDouble(data['booster']);
+      final starter = _asDouble(data['starter']);
+      final grower = _asDouble(data['grower']);
+      final finisher = _asDouble(data['finisher']);
+
+      final fryMashPrice = _asDouble(data['fryMashPrice']);
+      final boosterPrice = _asDouble(data['boosterPrice']);
+      final starterPrice = _asDouble(data['starterPrice']);
+      final growerPrice = _asDouble(data['growerPrice']);
+      final finisherPrice = _asDouble(data['finisherPrice']);
+
+      final fryMashSpend = fryMash * fryMashPrice;
+      final boosterSpend = booster * boosterPrice;
+      final starterSpend = starter * starterPrice;
+      final growerSpend = grower * growerPrice;
+      final finisherSpend = finisher * finisherPrice;
+      final computedTotal =
+          fryMashSpend + boosterSpend + starterSpend + growerSpend + finisherSpend;
+
+      spend['Fry Mash'] = (spend['Fry Mash'] ?? 0) + fryMashSpend;
+      spend['Booster'] = (spend['Booster'] ?? 0) + boosterSpend;
+      spend['Starter'] = (spend['Starter'] ?? 0) + starterSpend;
+      spend['Grower'] = (spend['Grower'] ?? 0) + growerSpend;
+      spend['Finisher'] = (spend['Finisher'] ?? 0) + finisherSpend;
+
+      final savedTotal = _asDouble(data['total']);
+      recentSpend += savedTotal > 0 ? savedTotal : computedTotal;
+    }
+
     if (mounted) {
       setState(() {
         _ponds = snapshot.docs.map((doc) {
           final data = doc.data();
           return {'id': doc.id, 'name': (data['name'] ?? 'Unnamed') as String};
         }).toList();
+        _fastestPondLabel = fastestName;
+        _underperformingPondLabel = underperformingName;
+        _harvestEtaLabel = harvestEtaLabel;
+        _stagnationPonds = stagnationNames.take(3).toList(growable: false);
+        _stagnationAlertCount = stagnationNames.length;
+        _feedTypeSpend
+          ..clear()
+          ..addAll(spend);
+        _feedSpendRecent = recentSpend;
+        _decisionLoading = false;
       });
     }
+  }
+
+  double _asDouble(dynamic value) {
+    if (value is num) {
+      return value.toDouble();
+    }
+    if (value is String) {
+      return double.tryParse(value) ?? 0;
+    }
+    return 0;
+  }
+
+  String _formatPeso(double amount) => '₱${amount.toStringAsFixed(0)}';
+
+  Widget _buildDecisionCard({
+    required IconData icon,
+    required String title,
+    required String value,
+    required Color color,
+    String? subtitle,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.04),
+            blurRadius: 8,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 18, color: color),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF1A1A1A),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            value,
+            style: const TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+              color: Color(0xFF1A1A1A),
+            ),
+          ),
+          if (subtitle != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              subtitle,
+              style: const TextStyle(
+                fontSize: 12,
+                color: Colors.grey,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDecisionDashboardSection() {
+    final topFeedType = _feedTypeSpend.entries.fold<MapEntry<String, double>>(
+      const MapEntry('Fry Mash', 0),
+      (best, entry) => entry.value > best.value ? entry : best,
+    );
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.05),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFE8F5E9),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(
+                  Icons.insights,
+                  color: Color(0xFF2E7D32),
+                  size: 22,
+                ),
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text(
+                  'Farm Decision Dashboard',
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF1A1A1A),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Simple and practical metrics for daily decisions.',
+            style: TextStyle(fontSize: 13, color: Colors.grey),
+          ),
+          const SizedBox(height: 16),
+          if (_decisionLoading)
+            const Center(child: CircularProgressIndicator())
+          else ...[
+            Row(
+              children: [
+                Expanded(
+                  child: _buildDecisionCard(
+                    icon: Icons.rocket_launch,
+                    title: 'Fastest Growth Pond',
+                    value: _fastestPondLabel,
+                    color: const Color(0xFF0066CC),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _buildDecisionCard(
+                    icon: Icons.event,
+                    title: 'Expected Harvest (est.)',
+                    value: _harvestEtaLabel,
+                    color: const Color(0xFF00B4D8),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: _buildDecisionCard(
+                    icon: Icons.trending_down,
+                    title: 'Underperforming Pond',
+                    value: _underperformingPondLabel,
+                    color: const Color(0xFFEF6C00),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _buildDecisionCard(
+                    icon: Icons.warning_amber,
+                    title: 'Stage Stagnation Alerts',
+                    value: _stagnationAlertCount.toString(),
+                    color: const Color(0xFFC62828),
+                    subtitle: _stagnationPonds.isEmpty
+                        ? 'No alerts'
+                        : _stagnationPonds.join(', '),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: _buildDecisionCard(
+                    icon: Icons.pie_chart,
+                    title: 'Top Feed Cost Stage',
+                    value: topFeedType.key,
+                    color: const Color(0xFF6A1B9A),
+                    subtitle: _formatPeso(topFeedType.value),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _buildDecisionCard(
+                    icon: Icons.payments,
+                    title: 'Recent Feed Spend',
+                    value: _formatPeso(_feedSpendRecent),
+                    color: const Color(0xFF2E7D32),
+                    subtitle: 'From last ${_feedTypeSpend.values.any((v) => v > 0) ? '180' : '0'} records',
+                  ),
+                ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 16),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: () {
+                setState(() {
+                  _showFeedCostTools = !_showFeedCostTools;
+                });
+              },
+              icon: Icon(_showFeedCostTools ? Icons.visibility_off : Icons.calculate),
+              label: Text(
+                _showFeedCostTools
+                    ? 'Hide Feed Cost Tools'
+                    : 'Open Feed Cost Tools',
+              ),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFF0066CC),
+                side: BorderSide(
+                  color: const Color(0xFF0066CC).withOpacity(0.35),
+                ),
+                padding: const EdgeInsets.symmetric(vertical: 12),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   void _calculateCosts() {
@@ -491,7 +861,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Budget Tracker',
+                      'Farm Analytics',
                       style: TextStyle(
                         color: Colors.white,
                         fontSize: 32,
@@ -501,7 +871,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                     ),
                     SizedBox(height: 4),
                     Text(
-                      'Track your feed costs & save money',
+                      'Decision insights + feed cost tools',
                       style: TextStyle(
                         color: Colors.white,
                         fontSize: 18,
@@ -527,6 +897,10 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        _buildDecisionDashboardSection(),
+                        const SizedBox(height: 20),
+
+                        if (_showFeedCostTools) ...[
                         // Feed Calculator Card
                         Container(
                           padding: const EdgeInsets.all(24),
@@ -938,6 +1312,23 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                         ),
 
                         const SizedBox(height: 20),
+
+                        ] else
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(18),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFE3F2FD),
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: const Text(
+                              'Feed cost calculator is hidden to keep this dashboard focused. Tap "Open Feed Cost Tools" above when needed.',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: Color(0xFF0D47A1),
+                              ),
+                            ),
+                          ),
                       ],
                     ),
                   ),

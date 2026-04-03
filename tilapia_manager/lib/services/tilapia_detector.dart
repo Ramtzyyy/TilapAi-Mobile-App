@@ -162,6 +162,11 @@ static const List<double> classSizes = [
           'isLowConfidence': true,
           'confidence': double.parse(confidence.toStringAsFixed(1)),
           'allScores': scores,
+          'classifierScope': 'tilapia_stage_5_class',
+          'uncertaintyPolicy':
+              'accept_stage_if_confidence_gte_${confidenceThreshold.toStringAsFixed(0)}',
+          'uncertaintyReason':
+              'low_confidence_no_explicit_non_tilapia_class',
         };
       }
 
@@ -175,6 +180,9 @@ static const List<double> classSizes = [
         'weightRangeG': feedInfo['weightRangeG'],
         'sizeMode': feedInfo['sizeMode'],
         'confidence': double.parse(confidence.toStringAsFixed(1)),
+        'classifierScope': 'tilapia_stage_5_class',
+        'uncertaintyPolicy':
+            'accept_stage_if_confidence_gte_${confidenceThreshold.toStringAsFixed(0)}',
         'detectedClass': detectedLabel,
         'allScores': scores,
         'stage': feedInfo['stage'],

@@ -5,35 +5,85 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:tilapia_manager/models/latest_scan_summary.dart';
 import 'package:tilapia_manager/models/scan_record.dart';
+import 'package:tilapia_manager/services/app_logger.dart';
 import 'package:tilapia_manager/services/network_resilience.dart';
 import 'package:tilapia_manager/services/scan_repository.dart';
 
 class PendingScanJob {
+  final String jobId;
   final String pondId;
   final String pondName;
   final String scanType;
   final int queuedAtEpochMs;
+  final int retryCount;
+  final String? lastError;
+  final int? lastTriedAtEpochMs;
   final ScanRecord scanData;
   final LatestScanSummary latestScanData;
 
   const PendingScanJob({
+    required this.jobId,
     required this.pondId,
     required this.pondName,
     required this.scanType,
     required this.queuedAtEpochMs,
+    this.retryCount = 0,
+    this.lastError,
+    this.lastTriedAtEpochMs,
     required this.scanData,
     required this.latestScanData,
   });
 
+  PendingScanJob copyWith({
+    String? jobId,
+    String? pondId,
+    String? pondName,
+    String? scanType,
+    int? queuedAtEpochMs,
+    int? retryCount,
+    String? lastError,
+    int? lastTriedAtEpochMs,
+    ScanRecord? scanData,
+    LatestScanSummary? latestScanData,
+  }) {
+    return PendingScanJob(
+      jobId: jobId ?? this.jobId,
+      pondId: pondId ?? this.pondId,
+      pondName: pondName ?? this.pondName,
+      scanType: scanType ?? this.scanType,
+      queuedAtEpochMs: queuedAtEpochMs ?? this.queuedAtEpochMs,
+      retryCount: retryCount ?? this.retryCount,
+      lastError: lastError ?? this.lastError,
+      lastTriedAtEpochMs: lastTriedAtEpochMs ?? this.lastTriedAtEpochMs,
+      scanData: scanData ?? this.scanData,
+      latestScanData: latestScanData ?? this.latestScanData,
+    );
+  }
+
   DateTime get queuedAt =>
       DateTime.fromMillisecondsSinceEpoch(queuedAtEpochMs);
 
+  String get dedupeKey {
+    return [
+      pondId,
+      scanType,
+      scanData.imageUrl ?? '',
+      scanData.stage,
+      scanData.stageNumber.toString(),
+      queuedAtEpochMs.toString(),
+    ].join('|');
+  }
+
   Map<String, dynamic> toJson() {
     return {
+      'jobId': jobId,
       'pondId': pondId,
       'pondName': pondName,
       'scanType': scanType,
       'queuedAtEpochMs': queuedAtEpochMs,
+      'retryCount': retryCount,
+      'lastError': lastError,
+      'lastTriedAtEpochMs': lastTriedAtEpochMs,
       'scanData': scanData.toMap(),
       'latestScanData': latestScanData.toMap(),
     };
@@ -55,12 +105,22 @@ class PendingScanJob {
         'image';
     final queuedAtEpochMs = (json['queuedAtEpochMs'] as int?) ??
         DateTime.now().millisecondsSinceEpoch;
+    final retryCount = (json['retryCount'] as int?) ?? 0;
+    final lastError = json['lastError'] as String?;
+    final lastTriedAtEpochMs = json['lastTriedAtEpochMs'] as int?;
+
+    final jobId = (json['jobId'] as String?) ??
+        '${json['pondId'] as String}-$queuedAtEpochMs-$scanType';
 
     return PendingScanJob(
+      jobId: jobId,
       pondId: json['pondId'] as String,
       pondName: pondName,
       scanType: scanType,
       queuedAtEpochMs: queuedAtEpochMs,
+      retryCount: retryCount,
+      lastError: lastError,
+      lastTriedAtEpochMs: lastTriedAtEpochMs,
       scanData: scanData,
       latestScanData: latestScanData,
     );
@@ -98,7 +158,23 @@ class PendingScanQueue {
           .map((e) => PendingScanJob.fromJson(Map<String, dynamic>.from(e as Map)))
           .toList();
     } catch (e) {
-      debugPrint('Failed reading pending scan queue: $e');
+      AppLogger.error(
+        'Failed reading pending scan queue; recovering with backup',
+        area: 'queue',
+        error: e,
+        data: {'uid': uid},
+      );
+      try {
+        final backupPath = '${file.path}.corrupt_${DateTime.now().millisecondsSinceEpoch}';
+        await file.rename(backupPath);
+        AppLogger.warning(
+          'Corrupt queue file moved aside',
+          area: 'queue',
+          data: {'backupPath': backupPath},
+        );
+      } catch (_) {
+        // Best effort only.
+      }
       return [];
     }
   }
@@ -111,6 +187,14 @@ class PendingScanQueue {
 
   static Future<void> enqueue(String uid, PendingScanJob job) async {
     final jobs = await _readQueue(uid);
+    if (jobs.any((existing) => existing.dedupeKey == job.dedupeKey)) {
+      AppLogger.info(
+        'Duplicate pending scan job ignored',
+        area: 'queue',
+        data: {'uid': uid, 'jobId': job.jobId, 'pondId': job.pondId},
+      );
+      return;
+    }
     jobs.add(job);
     await _writeQueue(uid, jobs);
   }
@@ -131,11 +215,11 @@ class PendingScanQueue {
     }
 
     final scanRepository = ScanRepository();
-    final List<PendingScanJob> remaining = [];
+    final List<PendingScanJob> remaining = List<PendingScanJob>.from(jobs);
     int synced = 0;
 
-    for (int i = 0; i < jobs.length; i++) {
-      final job = jobs[i];
+    for (int i = 0; i < jobs.length && remaining.isNotEmpty; i++) {
+      final job = remaining.first;
       try {
         await scanRepository.saveScanAndLatestWithSummary(
           uid: uid,
@@ -145,20 +229,40 @@ class PendingScanQueue {
         );
 
         synced++;
+        remaining.removeAt(0);
+        // Persist checkpoint after each successful replay to reduce duplicate risk.
+        await _writeQueue(uid, remaining);
       } catch (e) {
+        final updated = job.copyWith(
+          retryCount: job.retryCount + 1,
+          lastError: e.toString(),
+          lastTriedAtEpochMs: DateTime.now().millisecondsSinceEpoch,
+        );
+
         if (isLikelyNetworkError(e)) {
-          // Keep current and remaining jobs for next sync attempt.
-          remaining.add(job);
-          remaining.addAll(jobs.skip(i + 1));
+          remaining[0] = updated;
+          await _writeQueue(uid, remaining);
+          AppLogger.warning(
+            'Pending scan replay paused due to network error',
+            area: 'queue',
+            data: {'uid': uid, 'jobId': job.jobId, 'retryCount': updated.retryCount},
+          );
           break;
         }
 
-        // Keep non-network failures as well to avoid data loss.
-        remaining.add(job);
+        // Keep non-network failures and rotate to tail so one bad record does not block all.
+        remaining.removeAt(0);
+        remaining.add(updated);
+        await _writeQueue(uid, remaining);
+        AppLogger.error(
+          'Pending scan replay failed for one job',
+          area: 'queue',
+          error: e,
+          data: {'uid': uid, 'jobId': job.jobId, 'retryCount': updated.retryCount},
+        );
       }
     }
 
-    await _writeQueue(uid, remaining);
     return synced;
   }
 }

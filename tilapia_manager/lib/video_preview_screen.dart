@@ -392,6 +392,7 @@ class _VideoPreviewScreenState extends State<VideoPreviewScreen> {
           await PendingScanQueue.enqueue(
             uid,
             PendingScanJob(
+              jobId: '${selectedPond['id']}-${DateTime.now().millisecondsSinceEpoch}-video',
               pondId: selectedPond['id'] as String,
               pondName: (selectedPond['name'] as String?) ?? 'Unknown Pond',
               scanType: 'video',

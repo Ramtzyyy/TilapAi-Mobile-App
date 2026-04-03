@@ -2,15 +2,16 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:tilapia_manager/models/latest_scan_summary.dart';
 import 'package:tilapia_manager/models/pond.dart';
-import 'package:tilapia_manager/models/scan_record.dart';
 import 'package:tilapia_manager/pond_management_screen.dart';
+import 'package:tilapia_manager/services/home_dashboard_service.dart';
 import 'package:tilapia_manager/services/network_resilience.dart';
 import 'package:tilapia_manager/services/pending_scan_queue.dart';
+import 'package:tilapia_manager/services/pending_sync_controller.dart';
 import 'package:tilapia_manager/services/performance_diagnostics.dart';
-import 'package:tilapia_manager/services/scan_repository.dart';
+import 'package:tilapia_manager/widgets/performance_diagnostics_panel.dart';
+import 'package:tilapia_manager/widgets/pending_sync_bottom_sheet.dart';
+import 'package:tilapia_manager/widgets/pending_sync_status_banner.dart';
 import 'dart:io';
 
 class HomeScreen extends StatefulWidget {
@@ -33,21 +34,23 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _latestScanBackfillStarted = false;
 
   // Sample data - replace with actual Firebase data later
-  double avgSize = 15.2;
-  String feedStage = "Grower";
-  String stageNumber = "Stage 3";
+  double avgSize = 0;
+  String feedStage = "No scans";
+  String stageNumber = "Tap to view per-pond stages";
   double weeklyGrowth = 0;
   int fishCount = 0;
   int _pondsWithLatestScan = 0;
-  final ScanRepository _scanRepository = ScanRepository();
+  final HomeDashboardService _homeDashboardService = HomeDashboardService();
+  final PendingSyncController _pendingSyncController = PendingSyncController();
   int _pondsWithStageData = 0;
   bool _hasWeeklyGrowthData = false;
   bool _pondsLoading = true;
   bool _isOfflineState = false;
   String _offlineMessage = '';
-  bool _pendingSyncInProgress = false;
-  int _pendingSyncCount = 0;
   final Map<String, ImageProvider> _thumbnailProviderCache = {};
+
+  bool get _pendingSyncInProgress => _pendingSyncController.isSyncInProgress;
+  int get _pendingSyncCount => _pendingSyncController.pendingCount;
 
   ImageProvider _getThumbnailProvider(String imageUrl) {
     if (!_thumbnailProviderCache.containsKey(imageUrl) &&
@@ -71,122 +74,28 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
-  double? _parseNumeric(dynamic value) {
-    if (value is num) {
-      return value.toDouble();
-    }
-    if (value is String) {
-      return double.tryParse(value);
-    }
-    return null;
-  }
-
-  DateTime? _parseDateTime(dynamic value) {
-    if (value is Timestamp) {
-      return value.toDate();
-    }
-    if (value is DateTime) {
-      return value;
-    }
-    if (value is String) {
-      return DateTime.tryParse(value);
-    }
-    return null;
-  }
-
-  Future<double?> _computeWeeklyGrowth(
-    String uid,
-    List<QueryDocumentSnapshot<Map<String, dynamic>>> pondDocs,
-  ) async {
-    if (pondDocs.isEmpty) {
-      return null;
-    }
-
-    final now = DateTime.now();
-    final currentWindowStart = now.subtract(const Duration(days: 7));
-    final previousWindowStart = now.subtract(const Duration(days: 14));
-
-    double currentTotal = 0;
-    int currentCount = 0;
-    double previousTotal = 0;
-    int previousCount = 0;
-
-    for (final pondDoc in pondDocs) {
-      try {
-        final scansSnapshot = await runWithRetry(
-          () => FirebaseFirestore.instance
-              .collection('users')
-              .doc(uid)
-              .collection('ponds')
-              .doc(pondDoc.id)
-              .collection('scans')
-              .where(
-                'scannedAt',
-                isGreaterThanOrEqualTo: Timestamp.fromDate(previousWindowStart),
-              )
-              .orderBy('scannedAt', descending: true)
-              .get(),
-        );
-
-        for (final scanDoc in scansSnapshot.docs) {
-          final scanData = scanDoc.data();
-          final size = _parseNumeric(scanData['size']);
-          final scannedAt = _parseDateTime(scanData['scannedAt']);
-
-          if (size == null || scannedAt == null) {
-            continue;
-          }
-
-          if (scannedAt.isAfter(currentWindowStart) ||
-              scannedAt.isAtSameMomentAs(currentWindowStart)) {
-            currentTotal += size;
-            currentCount++;
-          } else {
-            previousTotal += size;
-            previousCount++;
-          }
-        }
-      } catch (e) {
-        debugPrint('Weekly growth computation skipped for pond ${pondDoc.id}: $e');
-      }
-    }
-
-    if (currentCount == 0 || previousCount == 0) {
-      return null;
-    }
-
-    final previousAvg = previousTotal / previousCount;
-    if (previousAvg <= 0) {
-      return null;
-    }
-
-    final currentAvg = currentTotal / currentCount;
-    return ((currentAvg - previousAvg) / previousAvg) * 100;
-  }
-
   @override
   void initState() {
     super.initState();
+    _pendingSyncController.addListener(_handlePendingSyncChanged);
     _loadPonds();
   }
 
-  Future<void> _refreshPendingSyncCount(String uid) async {
-    try {
-      final count = await PendingScanQueue.pendingCount(uid);
-      if (mounted) {
-        setState(() {
-          _pendingSyncCount = count;
-        });
-      }
-    } catch (e) {
-      debugPrint('Failed to read pending sync count: $e');
+  @override
+  void dispose() {
+    _pendingSyncController.removeListener(_handlePendingSyncChanged);
+    _pendingSyncController.dispose();
+    super.dispose();
+  }
+
+  void _handlePendingSyncChanged() {
+    if (mounted) {
+      setState(() {});
     }
   }
 
-  String _formatQueuedTime(DateTime date) {
-    final hour = date.hour.toString().padLeft(2, '0');
-    final minute = date.minute.toString().padLeft(2, '0');
-    return '${date.month}/${date.day}/${date.year} $hour:$minute';
+  Future<void> _refreshPendingSyncCount(String uid) async {
+    await _pendingSyncController.refreshCount(uid);
   }
 
   Future<void> _showPendingSyncDetails(String uid) async {
@@ -213,94 +122,11 @@ class _HomeScreenState extends State<HomeScreen> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (ctx) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text(
-                      'Pending Sync Items',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    Text(
-                      '${jobs.length} item${jobs.length > 1 ? 's' : ''}',
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: Colors.grey[600],
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Flexible(
-                  child: ListView.separated(
-                    shrinkWrap: true,
-                    itemCount: jobs.length,
-                    separatorBuilder: (_, __) => const Divider(height: 1),
-                    itemBuilder: (context, index) {
-                      final job = jobs[index];
-                      final typeLabel = job.scanType.toLowerCase() == 'video'
-                          ? 'Video scan'
-                          : 'Image scan';
-
-                      return ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: Icon(
-                          job.scanType.toLowerCase() == 'video'
-                              ? Icons.videocam
-                              : Icons.image,
-                          color: const Color(0xFF0066CC),
-                        ),
-                        title: Text(job.pondName),
-                        subtitle: Text(
-                          '$typeLabel • Queued ${_formatQueuedTime(job.queuedAt)}',
-                        ),
-                      );
-                    },
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () async {
-                          Navigator.pop(ctx);
-                          await _refreshPendingSyncCount(uid);
-                        },
-                        child: const Text('Refresh'),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: ElevatedButton(
-                        onPressed: _pendingSyncInProgress
-                            ? null
-                            : () async {
-                                Navigator.pop(ctx);
-                                await _flushPendingScans(uid);
-                              },
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF0066CC),
-                          foregroundColor: Colors.white,
-                        ),
-                        child: const Text('Sync now'),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
+        return PendingSyncBottomSheet(
+          jobs: jobs,
+          isSyncInProgress: _pendingSyncInProgress,
+          onRefresh: () => _refreshPendingSyncCount(uid),
+          onSyncNow: () => _flushPendingScans(uid),
         );
       },
     );
@@ -315,7 +141,7 @@ class _HomeScreenState extends State<HomeScreen> {
       if (uid == null) return;
 
       unawaited(_refreshPendingSyncCount(uid));
-      await _scanRepository.backfillLatestScanSummaries(uid);
+      await _homeDashboardService.backfillLatestScanSummaries(uid);
     } catch (e) {
       debugPrint('latestScan backfill skipped: $e');
     }
@@ -335,73 +161,18 @@ class _HomeScreenState extends State<HomeScreen> {
       // One-time migration: populate latestScan for ponds created before denormalization.
       _backfillLatestScanSummaries();
 
-      final snapshot = await runWithRetry(
-        () => FirebaseFirestore.instance
-            .collection('users')
-            .doc(uid)
-            .collection('ponds')
-            .orderBy('createdAt', descending: false)
-            .get(),
-      );
-
-      int total = 0;
-      double totalSize = 0;
-      int latestScanCount = 0;
-      final Map<String, int> stageCounts = {};
-      final Map<String, int> stageNumbers = {};
-
-      for (final doc in snapshot.docs) {
-        final pond = Pond.fromMap(doc.data(), id: doc.id);
-        total += pond.fishCount;
-
-        final latestScanData = pond.latestScan;
-        if (latestScanData != null) {
-          totalSize += latestScanData.size;
-          latestScanCount++;
-
-          final rawStage = latestScanData.stage;
-          if (rawStage.trim().isNotEmpty) {
-            final stage = rawStage.trim();
-            stageCounts[stage] = (stageCounts[stage] ?? 0) + 1;
-
-            final parsedStageNumber = latestScanData.stageNumber;
-            if (parsedStageNumber > 0) {
-              stageNumbers[stage] = parsedStageNumber;
-            }
-          }
-        }
-      }
-
-      final computedAvgSize =
-          latestScanCount > 0 ? totalSize / latestScanCount : 0.0;
-      final computedWeeklyGrowth = await _computeWeeklyGrowth(uid, snapshot.docs);
-      String dominantStage = 'No scans';
-      int dominantStageCount = 0;
-
-      for (final entry in stageCounts.entries) {
-        if (entry.value > dominantStageCount) {
-          dominantStage = entry.key;
-          dominantStageCount = entry.value;
-        }
-      }
-
-      final dominantStageNumber = stageNumbers[dominantStage];
-      final dominantStageLabel = dominantStageCount > 0
-          ? (dominantStageNumber != null
-              ? 'Stage $dominantStageNumber • $dominantStageCount pond${dominantStageCount > 1 ? 's' : ''}'
-              : '$dominantStageCount pond${dominantStageCount > 1 ? 's' : ''}')
-          : 'Tap to view per-pond stages';
+      final snapshot = await _homeDashboardService.loadDashboard(uid);
 
       if (mounted) {
         setState(() {
-          fishCount = total;
-          avgSize = double.parse(computedAvgSize.toStringAsFixed(1));
-          _pondsWithLatestScan = latestScanCount;
-          _pondsWithStageData = dominantStageCount;
-          feedStage = dominantStage;
-          stageNumber = dominantStageLabel;
-          weeklyGrowth = double.parse((computedWeeklyGrowth ?? 0.0).toStringAsFixed(1));
-          _hasWeeklyGrowthData = computedWeeklyGrowth != null;
+          fishCount = snapshot.fishCount;
+          avgSize = double.parse(snapshot.avgSize.toStringAsFixed(1));
+          _pondsWithLatestScan = snapshot.pondsWithLatestScan;
+          _pondsWithStageData = snapshot.pondsWithStageData;
+          feedStage = snapshot.feedStage;
+          stageNumber = snapshot.stageLabel;
+          weeklyGrowth = double.parse(snapshot.weeklyGrowth.toStringAsFixed(1));
+          _hasWeeklyGrowthData = snapshot.hasWeeklyGrowthData;
           _pondsLoading = false;
           _isOfflineState = false;
           _offlineMessage = '';
@@ -426,17 +197,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _flushPendingScans(String uid) async {
     if (_pendingSyncInProgress) return;
-    if (mounted) {
-      setState(() {
-        _pendingSyncInProgress = true;
-      });
-    } else {
-      _pendingSyncInProgress = true;
-    }
 
     try {
-      final synced = await PendingScanQueue.processPending(uid);
-      await _refreshPendingSyncCount(uid);
+      final synced = await _pendingSyncController.flushPending(uid);
       if (synced > 0 && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -451,14 +214,6 @@ class _HomeScreenState extends State<HomeScreen> {
       }
     } catch (e) {
       debugPrint('Pending scan sync skipped: $e');
-    } finally {
-      if (mounted) {
-        setState(() {
-          _pendingSyncInProgress = false;
-        });
-      } else {
-        _pendingSyncInProgress = false;
-      }
     }
   }
 
@@ -473,20 +228,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
 
     try {
-      final pondsSnapshot = await runWithRetry(
-        () => FirebaseFirestore.instance
-            .collection('users')
-            .doc(uid)
-            .collection('ponds')
-            .orderBy('name')
-            .get(),
-      );
-
-      // Read denormalized latest scan data from each pond doc.
-      final List<Pond> pondData = [];
-      for (final pondDoc in pondsSnapshot.docs) {
-        pondData.add(Pond.fromMap(pondDoc.data(), id: pondDoc.id));
-      }
+      final pondData = await _homeDashboardService.loadPondsForFeedStages(uid);
 
       for (final pond in pondData.take(6)) {
         final scan = pond.latestScan;
@@ -706,24 +448,6 @@ class _HomeScreenState extends State<HomeScreen> {
     return '${date.month}/${date.day}/${date.year}';
   }
 
-  String _formatDateTime(DateTime date) {
-    final hh = date.hour.toString().padLeft(2, '0');
-    final mm = date.minute.toString().padLeft(2, '0');
-    return '${date.month}/${date.day} $hh:$mm';
-  }
-
-  Color _diagnosticStatusColor(int totalMs) {
-    if (totalMs <= 1200) return const Color(0xFF2E7D32); // Good
-    if (totalMs <= 2400) return const Color(0xFFEF6C00); // Fair
-    return const Color(0xFFC62828); // Slow
-  }
-
-  String _diagnosticStatusLabel(int totalMs) {
-    if (totalMs <= 1200) return 'Good';
-    if (totalMs <= 2400) return 'Fair';
-    return 'Slow';
-  }
-
   void _toggleDiagnosticsRuntimeUnlock() {
     if (!kDebugMode) {
       return;
@@ -844,195 +568,27 @@ class _HomeScreenState extends State<HomeScreen> {
                     padding: const EdgeInsets.all(20),
                     child: Column(
                       children: [
-                        if (_canShowDiagnosticsUi) ...[
-                          Container(
-                            width: double.infinity,
-                            margin: const EdgeInsets.only(bottom: 12),
-                            child: Align(
-                              alignment: Alignment.centerRight,
-                              child: ValueListenableBuilder<bool>(
-                                valueListenable: PerformanceDiagnostics.enabled,
-                                builder: (context, enabled, _) {
-                                  return OutlinedButton.icon(
-                                    onPressed: () {
-                                      PerformanceDiagnostics.setEnabled(!enabled);
-                                    },
-                                    icon: Icon(
-                                      enabled ? Icons.bug_report : Icons.bug_report_outlined,
-                                      size: 18,
-                                    ),
-                                    label: Text(
-                                      enabled ? 'Diagnostics ON' : 'Diagnostics OFF',
-                                    ),
-                                    style: OutlinedButton.styleFrom(
-                                      foregroundColor: const Color(0xFF0066CC),
-                                      side: BorderSide(
-                                        color: const Color(0xFF0066CC).withOpacity(0.35),
-                                      ),
-                                    ),
-                                  );
-                                },
-                              ),
-                            ),
-                          ),
-                          ValueListenableBuilder<bool>(
-                            valueListenable: PerformanceDiagnostics.enabled,
-                            builder: (context, enabled, _) {
-                              if (!enabled) {
-                                return const SizedBox.shrink();
-                              }
-
-                              return ValueListenableBuilder<PerformanceSnapshot?>(
-                                valueListenable: PerformanceDiagnostics.lastSnapshot,
-                                builder: (context, snapshot, __) {
-                                  final statusColor = snapshot == null
-                                      ? const Color(0xFF0066CC)
-                                      : _diagnosticStatusColor(snapshot.totalMs);
-
-                                  return Container(
-                                    width: double.infinity,
-                                    margin: const EdgeInsets.only(bottom: 16),
-                                    padding: const EdgeInsets.all(14),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFF3F7FF),
-                                      borderRadius: BorderRadius.circular(12),
-                                      border: Border.all(
-                                        color: statusColor.withOpacity(0.35),
-                                      ),
-                                    ),
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        const Text(
-                                          'Performance Diagnostics',
-                                          style: TextStyle(
-                                            fontSize: 14,
-                                            fontWeight: FontWeight.w700,
-                                            color: Color(0xFF1A1A1A),
-                                          ),
-                                        ),
-                                        const SizedBox(height: 8),
-                                        if (snapshot == null)
-                                          const Text(
-                                            'No measurements yet. Run an image/video scan to collect timings.',
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              color: Color(0xFF445566),
-                                            ),
-                                          )
-                                        else ...[
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 10,
-                                              vertical: 5,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: statusColor.withOpacity(0.12),
-                                              borderRadius: BorderRadius.circular(999),
-                                            ),
-                                            child: Text(
-                                              'Status: ${_diagnosticStatusLabel(snapshot.totalMs)}',
-                                              style: TextStyle(
-                                                fontSize: 11,
-                                                color: statusColor,
-                                                fontWeight: FontWeight.w700,
-                                              ),
-                                            ),
-                                          ),
-                                          const SizedBox(height: 8),
-                                          Text(
-                                            'Source: ${snapshot.source.toUpperCase()} • Captured: ${_formatDateTime(snapshot.capturedAt)}',
-                                            style: const TextStyle(
-                                              fontSize: 12,
-                                              color: Color(0xFF445566),
-                                            ),
-                                          ),
-                                          const SizedBox(height: 6),
-                                          Text(
-                                            'Frames: ${snapshot.framesExtracted} | Extract: ${snapshot.extractionMs}ms | Inference: ${snapshot.inferenceMs}ms | Total: ${snapshot.totalMs}ms',
-                                            style: const TextStyle(
-                                              fontSize: 12,
-                                              color: Color(0xFF223344),
-                                              fontWeight: FontWeight.w600,
-                                            ),
-                                          ),
-                                        ],
-                                        const SizedBox(height: 6),
-                                        Text(
-                                          _pendingSyncInProgress
-                                              ? 'Queue status: syncing...'
-                                              : 'Queue status: $_pendingSyncCount pending',
-                                          style: const TextStyle(
-                                            fontSize: 12,
-                                            color: Color(0xFF445566),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  );
-                                },
-                              );
-                            },
-                          ),
-                        ],
-                        if (_pendingSyncCount > 0 || _pendingSyncInProgress)
-                          InkWell(
-                            borderRadius: BorderRadius.circular(12),
-                            onTap: () {
-                              final uid = FirebaseAuth.instance.currentUser?.uid;
-                              if (uid != null) {
-                                _showPendingSyncDetails(uid);
-                              }
-                            },
-                            child: Container(
-                            width: double.infinity,
-                            margin: const EdgeInsets.only(bottom: 16),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 12,
-                            ),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFE8F5E9),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: const Color(0xFF4CAF50).withOpacity(0.35),
-                              ),
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  _pendingSyncInProgress
-                                      ? Icons.sync
-                                      : Icons.cloud_upload,
-                                  color: const Color(0xFF2E7D32),
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Text(
-                                    _pendingSyncInProgress
-                                        ? 'Syncing pending scans...'
-                                        : 'Pending sync: $_pendingSyncCount',
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      color: Color(0xFF1B5E20),
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                                if (!_pendingSyncInProgress)
-                                  TextButton(
-                                    onPressed: () {
-                                      final uid = FirebaseAuth.instance.currentUser?.uid;
-                                      if (uid != null) {
-                                        _flushPendingScans(uid);
-                                      }
-                                    },
-                                    child: const Text('Sync now'),
-                                  ),
-                              ],
-                            ),
-                            ),
-                          ),
+                        PerformanceDiagnosticsPanel(
+                          visible: _canShowDiagnosticsUi,
+                          pendingSyncInProgress: _pendingSyncInProgress,
+                          pendingSyncCount: _pendingSyncCount,
+                        ),
+                        PendingSyncStatusBanner(
+                          pendingSyncCount: _pendingSyncCount,
+                          pendingSyncInProgress: _pendingSyncInProgress,
+                          onTap: () {
+                            final uid = FirebaseAuth.instance.currentUser?.uid;
+                            if (uid != null) {
+                              _showPendingSyncDetails(uid);
+                            }
+                          },
+                          onSyncNow: () {
+                            final uid = FirebaseAuth.instance.currentUser?.uid;
+                            if (uid != null) {
+                              _flushPendingScans(uid);
+                            }
+                          },
+                        ),
                         if (_isOfflineState)
                           Container(
                             width: double.infinity,
@@ -1133,6 +689,39 @@ class _HomeScreenState extends State<HomeScreen> {
                                     borderRadius: BorderRadius.circular(12),
                                   ),
                                   elevation: 0,
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              OutlinedButton.icon(
+                                onPressed: () {
+                                  Navigator.pushNamed(
+                                    context,
+                                    '/analytics',
+                                    arguments: {
+                                      'openFeedCostTools': true,
+                                    },
+                                  );
+                                },
+                                icon: const Icon(Icons.payments_outlined, size: 20),
+                                label: const Text(
+                                  'Feed Cost Tools',
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: Colors.white,
+                                  side: BorderSide(
+                                    color: Colors.white.withOpacity(0.7),
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 22,
+                                    vertical: 12,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
                                 ),
                               ),
                             ],

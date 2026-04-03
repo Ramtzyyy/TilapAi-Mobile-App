@@ -1,6 +1,6 @@
 name: Firebase Rules Tests
 
-on:
+"on":
   pull_request:
   push:
     branches:

@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:tilapia_manager/forgot_password_screen.dart';
 import 'package:tilapia_manager/home_screen.dart';
 import 'package:tilapia_manager/login_screen.dart';
@@ -11,6 +13,7 @@ import 'package:tilapia_manager/account_settings_screen.dart';
 import 'package:tilapia_manager/video_preview_screen.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:tilapia_manager/services/app_logger.dart';
 import 'firebase_options.dart'; // Import the generated file
 
 void main() async {
@@ -22,18 +25,39 @@ void main() async {
       options: DefaultFirebaseOptions.currentPlatform, // Use the generated options
     );
   } catch (e, st) {
-    // Print the error so it is visible in the console / DevTools.
-    // ignore: avoid_print
-    print('Firebase.initializeApp failed: $e');
-    // ignore: avoid_print
-    print(st);
+    AppLogger.error(
+      'Firebase.initializeApp failed',
+      area: 'bootstrap',
+      error: e,
+      stackTrace: st,
+    );
   }
 
   // Global error handling so uncaught Flutter errors are visible in the UI
   FlutterError.onError = (FlutterErrorDetails details) {
     // Print to console so they appear in the terminal / DevTools logs
     FlutterError.presentError(details);
-    // You can also forward to a logging service here.
+    AppLogger.error(
+      'Unhandled Flutter framework error',
+      area: 'runtime',
+      error: details.exception,
+      stackTrace: details.stack,
+      data: {
+        'library': details.library,
+        'context': details.context?.toDescription(),
+      },
+    );
+  };
+
+  // Catch uncaught async/platform errors outside FlutterError.onError.
+  PlatformDispatcher.instance.onError = (error, stack) {
+    AppLogger.error(
+      'Unhandled platform error',
+      area: 'runtime',
+      error: error,
+      stackTrace: stack,
+    );
+    return true;
   };
 
   // Show a visible error widget instead of a blank white screen when a
@@ -81,7 +105,12 @@ class MyApp extends StatelessWidget {
           final videoPath = ModalRoute.of(context)!.settings.arguments as String;
           return VideoPreviewScreen(videoPath: videoPath);
         },
-        '/analytics': (_) => const AnalyticsScreen(),
+        '/analytics': (context) {
+          final args = ModalRoute.of(context)?.settings.arguments;
+          final openFeedCostTools =
+              args is Map && args['openFeedCostTools'] == true;
+          return AnalyticsScreen(openFeedCostTools: openFeedCostTools);
+        },
         '/profile': (_) => const ProfileScreen(),
         '/account-settings': (_) => const AccountSettingsScreen(),
       },

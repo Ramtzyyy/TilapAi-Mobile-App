@@ -353,6 +353,7 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
           await PendingScanQueue.enqueue(
             uid,
             PendingScanJob(
+              jobId: '${selectedPond['id']}-${DateTime.now().millisecondsSinceEpoch}-image',
               pondId: selectedPond['id'] as String,
               pondName: (selectedPond['name'] as String?) ?? 'Unknown Pond',
               scanType: 'image',
