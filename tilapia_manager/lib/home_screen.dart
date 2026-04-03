@@ -3,10 +3,14 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:tilapia_manager/models/latest_scan_summary.dart';
+import 'package:tilapia_manager/models/pond.dart';
+import 'package:tilapia_manager/models/scan_record.dart';
 import 'package:tilapia_manager/pond_management_screen.dart';
 import 'package:tilapia_manager/services/network_resilience.dart';
 import 'package:tilapia_manager/services/pending_scan_queue.dart';
 import 'package:tilapia_manager/services/performance_diagnostics.dart';
+import 'package:tilapia_manager/services/scan_repository.dart';
 import 'dart:io';
 
 class HomeScreen extends StatefulWidget {
@@ -30,11 +34,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // Sample data - replace with actual Firebase data later
   double avgSize = 15.2;
-  double growthRate = 2.3;
   String feedStage = "Grower";
   String stageNumber = "Stage 3";
-  double weeklyGrowth = 3.2;
+  double weeklyGrowth = 0;
   int fishCount = 0;
+  int _pondsWithLatestScan = 0;
+  final ScanRepository _scanRepository = ScanRepository();
+  int _pondsWithStageData = 0;
+  bool _hasWeeklyGrowthData = false;
   bool _pondsLoading = true;
   bool _isOfflineState = false;
   String _offlineMessage = '';
@@ -62,6 +69,99 @@ class _HomeScreenState extends State<HomeScreen> {
         height: 144,
       );
     });
+  }
+
+  double? _parseNumeric(dynamic value) {
+    if (value is num) {
+      return value.toDouble();
+    }
+    if (value is String) {
+      return double.tryParse(value);
+    }
+    return null;
+  }
+
+  DateTime? _parseDateTime(dynamic value) {
+    if (value is Timestamp) {
+      return value.toDate();
+    }
+    if (value is DateTime) {
+      return value;
+    }
+    if (value is String) {
+      return DateTime.tryParse(value);
+    }
+    return null;
+  }
+
+  Future<double?> _computeWeeklyGrowth(
+    String uid,
+    List<QueryDocumentSnapshot<Map<String, dynamic>>> pondDocs,
+  ) async {
+    if (pondDocs.isEmpty) {
+      return null;
+    }
+
+    final now = DateTime.now();
+    final currentWindowStart = now.subtract(const Duration(days: 7));
+    final previousWindowStart = now.subtract(const Duration(days: 14));
+
+    double currentTotal = 0;
+    int currentCount = 0;
+    double previousTotal = 0;
+    int previousCount = 0;
+
+    for (final pondDoc in pondDocs) {
+      try {
+        final scansSnapshot = await runWithRetry(
+          () => FirebaseFirestore.instance
+              .collection('users')
+              .doc(uid)
+              .collection('ponds')
+              .doc(pondDoc.id)
+              .collection('scans')
+              .where(
+                'scannedAt',
+                isGreaterThanOrEqualTo: Timestamp.fromDate(previousWindowStart),
+              )
+              .orderBy('scannedAt', descending: true)
+              .get(),
+        );
+
+        for (final scanDoc in scansSnapshot.docs) {
+          final scanData = scanDoc.data();
+          final size = _parseNumeric(scanData['size']);
+          final scannedAt = _parseDateTime(scanData['scannedAt']);
+
+          if (size == null || scannedAt == null) {
+            continue;
+          }
+
+          if (scannedAt.isAfter(currentWindowStart) ||
+              scannedAt.isAtSameMomentAs(currentWindowStart)) {
+            currentTotal += size;
+            currentCount++;
+          } else {
+            previousTotal += size;
+            previousCount++;
+          }
+        }
+      } catch (e) {
+        debugPrint('Weekly growth computation skipped for pond ${pondDoc.id}: $e');
+      }
+    }
+
+    if (currentCount == 0 || previousCount == 0) {
+      return null;
+    }
+
+    final previousAvg = previousTotal / previousCount;
+    if (previousAvg <= 0) {
+      return null;
+    }
+
+    final currentAvg = currentTotal / currentCount;
+    return ((currentAvg - previousAvg) / previousAvg) * 100;
   }
 
   @override
@@ -215,56 +315,7 @@ class _HomeScreenState extends State<HomeScreen> {
       if (uid == null) return;
 
       unawaited(_refreshPendingSyncCount(uid));
-
-      final pondsSnapshot = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(uid)
-          .collection('ponds')
-          .get();
-
-      for (final pondDoc in pondsSnapshot.docs) {
-        final pondData = pondDoc.data();
-        if (pondData['latestScan'] != null) {
-          continue;
-        }
-
-        final latestScanSnapshot = await FirebaseFirestore.instance
-            .collection('users')
-            .doc(uid)
-            .collection('ponds')
-            .doc(pondDoc.id)
-            .collection('scans')
-            .orderBy('scannedAt', descending: true)
-            .limit(1)
-            .get();
-
-        if (latestScanSnapshot.docs.isEmpty) {
-          continue;
-        }
-
-        final latestScanDoc = latestScanSnapshot.docs.first;
-        final latestScan = latestScanDoc.data();
-
-        await FirebaseFirestore.instance
-            .collection('users')
-            .doc(uid)
-            .collection('ponds')
-            .doc(pondDoc.id)
-            .set({
-          'latestScan': {
-            'scanId': latestScanDoc.id,
-            'size': latestScan['size'],
-            'confidence': latestScan['confidence'],
-            'stage': latestScan['stage'],
-            'stageNumber': latestScan['stageNumber'],
-            'feedType': latestScan['feedType'],
-            'scanType': latestScan['scanType'],
-            'framesAnalyzed': latestScan['framesAnalyzed'],
-            'imageUrl': latestScan['imageUrl'],
-            'scannedAt': latestScan['scannedAt'],
-          },
-        }, SetOptions(merge: true));
-      }
+      await _scanRepository.backfillLatestScanSummaries(uid);
     } catch (e) {
       debugPrint('latestScan backfill skipped: $e');
     }
@@ -294,14 +345,63 @@ class _HomeScreenState extends State<HomeScreen> {
       );
 
       int total = 0;
+      double totalSize = 0;
+      int latestScanCount = 0;
+      final Map<String, int> stageCounts = {};
+      final Map<String, int> stageNumbers = {};
+
       for (final doc in snapshot.docs) {
-        final count = doc.data()['fishCount'] ?? 0;
-        total += (count as int);
+        final pond = Pond.fromMap(doc.data(), id: doc.id);
+        total += pond.fishCount;
+
+        final latestScanData = pond.latestScan;
+        if (latestScanData != null) {
+          totalSize += latestScanData.size;
+          latestScanCount++;
+
+          final rawStage = latestScanData.stage;
+          if (rawStage.trim().isNotEmpty) {
+            final stage = rawStage.trim();
+            stageCounts[stage] = (stageCounts[stage] ?? 0) + 1;
+
+            final parsedStageNumber = latestScanData.stageNumber;
+            if (parsedStageNumber > 0) {
+              stageNumbers[stage] = parsedStageNumber;
+            }
+          }
+        }
       }
+
+      final computedAvgSize =
+          latestScanCount > 0 ? totalSize / latestScanCount : 0.0;
+      final computedWeeklyGrowth = await _computeWeeklyGrowth(uid, snapshot.docs);
+      String dominantStage = 'No scans';
+      int dominantStageCount = 0;
+
+      for (final entry in stageCounts.entries) {
+        if (entry.value > dominantStageCount) {
+          dominantStage = entry.key;
+          dominantStageCount = entry.value;
+        }
+      }
+
+      final dominantStageNumber = stageNumbers[dominantStage];
+      final dominantStageLabel = dominantStageCount > 0
+          ? (dominantStageNumber != null
+              ? 'Stage $dominantStageNumber • $dominantStageCount pond${dominantStageCount > 1 ? 's' : ''}'
+              : '$dominantStageCount pond${dominantStageCount > 1 ? 's' : ''}')
+          : 'Tap to view per-pond stages';
 
       if (mounted) {
         setState(() {
           fishCount = total;
+          avgSize = double.parse(computedAvgSize.toStringAsFixed(1));
+          _pondsWithLatestScan = latestScanCount;
+          _pondsWithStageData = dominantStageCount;
+          feedStage = dominantStage;
+          stageNumber = dominantStageLabel;
+          weeklyGrowth = double.parse((computedWeeklyGrowth ?? 0.0).toStringAsFixed(1));
+          _hasWeeklyGrowthData = computedWeeklyGrowth != null;
           _pondsLoading = false;
           _isOfflineState = false;
           _offlineMessage = '';
@@ -383,21 +483,14 @@ class _HomeScreenState extends State<HomeScreen> {
       );
 
       // Read denormalized latest scan data from each pond doc.
-      final List<Map<String, dynamic>> pondData = [];
+      final List<Pond> pondData = [];
       for (final pondDoc in pondsSnapshot.docs) {
-        final pond = pondDoc.data();
-        final latestScan = pond['latestScan'] as Map<String, dynamic>?;
-
-        pondData.add({
-          'name': pond['name'] ?? 'Unnamed Pond',
-          'fishCount': pond['fishCount'] ?? 0,
-          'latestScan': latestScan,
-        });
+        pondData.add(Pond.fromMap(pondDoc.data(), id: pondDoc.id));
       }
 
       for (final pond in pondData.take(6)) {
-        final scan = pond['latestScan'] as Map<String, dynamic>?;
-        final imageUrl = scan?['imageUrl'] as String?;
+        final scan = pond.latestScan;
+        final imageUrl = scan?.imageUrl;
         if (imageUrl == null || imageUrl.isEmpty) {
           continue;
         }
@@ -465,10 +558,10 @@ class _HomeScreenState extends State<HomeScreen> {
                         itemCount: pondData.length,
                         itemBuilder: (context, index) {
                           final pond = pondData[index];
-                          final scan = pond['latestScan'] as Map<String, dynamic>?;
-                          final stage = scan?['stage'] ?? 'No scan yet';
-                          final imageUrl = scan?['imageUrl'] as String?;
-                          final scannedAt = scan?['scannedAt'] as Timestamp?;
+                          final scan = pond.latestScan;
+                          final stage = scan?.stage ?? 'No scan yet';
+                          final imageUrl = scan?.imageUrl;
+                          final scannedAt = scan?.scannedAt;
 
                           return Container(
                             margin: const EdgeInsets.only(bottom: 12),
@@ -512,7 +605,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
                                         Text(
-                                          pond['name'],
+                                          pond.name,
                                           style: const TextStyle(
                                             fontSize: 16,
                                             fontWeight: FontWeight.w700,
@@ -523,7 +616,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                           Padding(
                                             padding: const EdgeInsets.only(top: 2),
                                             child: Text(
-                                              'Scanned: ${_formatDate(scannedAt.toDate())}',
+                                              'Scanned: ${_formatDate(scannedAt)}',
                                               style: TextStyle(
                                                 fontSize: 11,
                                                 color: Colors.grey[400],
@@ -1008,7 +1101,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               ),
                               const SizedBox(height: 8),
                               const Text(
-                                'Use AI to analyze fish size and get feed\nrecommendations',
+                                'Use AI to predict growth stage, approximate\nsize range, and feed plan',
                                 style: TextStyle(
                                   color: Colors.white,
                                   fontSize: 15,
@@ -1057,10 +1150,14 @@ class _HomeScreenState extends State<HomeScreen> {
                                 icon: Icons.straighten,
                                 iconColor: const Color(0xFF0066CC),
                                 iconBgColor: const Color(0xFFE3F2FD),
-                                value: '$avgSize cm',
-                                label: 'Avg. Size',
-                                trend: '+$growthRate%',
-                                trendPositive: true,
+                                value: _pondsWithLatestScan > 0
+                                    ? '${avgSize.toStringAsFixed(1)} cm'
+                                    : 'No data',
+                                label: 'Avg. Stage Size',
+                                trend: _pondsWithLatestScan > 0
+                                    ? 'Live'
+                                    : 'Scan fish',
+                                trendColor: const Color(0xFF0066CC),
                               ),
                             ),
                             const SizedBox(width: 16),
@@ -1070,9 +1167,12 @@ class _HomeScreenState extends State<HomeScreen> {
                                 icon: Icons.dining,
                                 iconColor: const Color(0xFF00B4D8),
                                 iconBgColor: const Color(0xFFE0F7FA),
-                                value: 'Feed Stage',
-                                label: 'Growth',
-                                trend: null,
+                                value: feedStage,
+                                label: stageNumber,
+                                trend: _pondsWithStageData > 0
+                                    ? 'Live'
+                                    : 'Scan fish',
+                                trendColor: const Color(0xFF00B4D8),
                                 onTap: () => _showPondFeedStages(),
                               ),
                             ),
@@ -1089,10 +1189,14 @@ class _HomeScreenState extends State<HomeScreen> {
                                 icon: Icons.trending_up,
                                 iconColor: const Color(0xFF4CAF50),
                                 iconBgColor: const Color(0xFFE8F5E9),
-                                value: '$weeklyGrowth%',
+                                value: _hasWeeklyGrowthData
+                                    ? '${weeklyGrowth.toStringAsFixed(1)}%'
+                                    : 'No data',
                                 label: 'Growth Rate',
-                                trend: 'Weekly',
-                                trendColor: Colors.red,
+                                trend: _hasWeeklyGrowthData
+                                    ? '7d vs prior 7d'
+                                    : 'Need history',
+                                trendColor: const Color(0xFF4CAF50),
                               ),
                             ),
                             const SizedBox(width: 16),
@@ -1227,44 +1331,55 @@ class _HomeScreenState extends State<HomeScreen> {
                   size: compact ? 22 : 24,
                 ),
               ),
+              if (trend != null) const SizedBox(width: 8),
               if (trend != null)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: trendPositive == true
-                        ? const Color(0xFFE8F5E9)
-                        : trendColor != null
-                            ? Colors.red.withOpacity(0.1)
-                            : Colors.grey.withOpacity(0.1),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Row(
-                    children: [
-                      if (trendPositive != null)
-                        Icon(
-                          trendPositive
-                              ? Icons.arrow_upward
-                              : Icons.arrow_downward,
-                          size: 12,
-                          color: trendPositive
-                              ? const Color(0xFF4CAF50)
-                              : Colors.red,
-                        ),
-                      const SizedBox(width: 2),
-                      Text(
-                        trend,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: trendPositive == true
-                              ? const Color(0xFF4CAF50)
-                              : trendColor ?? Colors.red,
-                        ),
+                Flexible(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
                       ),
-                    ],
+                      decoration: BoxDecoration(
+                        color: trendPositive == true
+                            ? const Color(0xFFE8F5E9)
+                            : trendColor != null
+                                ? Colors.red.withOpacity(0.1)
+                                : Colors.grey.withOpacity(0.1),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (trendPositive != null)
+                            Icon(
+                              trendPositive
+                                  ? Icons.arrow_upward
+                                  : Icons.arrow_downward,
+                              size: 12,
+                              color: trendPositive
+                                  ? const Color(0xFF4CAF50)
+                                  : Colors.red,
+                            ),
+                          if (trendPositive != null) const SizedBox(width: 2),
+                          Flexible(
+                            child: Text(
+                              trend,
+                              overflow: TextOverflow.ellipsis,
+                              maxLines: 1,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: trendPositive == true
+                                    ? const Color(0xFF4CAF50)
+                                    : trendColor ?? Colors.red,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
             ],

@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:tilapia_manager/models/pond.dart';
 import 'package:tilapia_manager/pond_detail_screen.dart';
+import 'package:tilapia_manager/services/pond_repository.dart';
 
 class PondManagementScreen extends StatefulWidget {
   const PondManagementScreen({super.key});
@@ -12,7 +13,8 @@ class PondManagementScreen extends StatefulWidget {
 }
 
 class _PondManagementScreenState extends State<PondManagementScreen> {
-  List<Map<String, dynamic>> _ponds = [];
+  final PondRepository _pondRepository = PondRepository();
+  List<Pond> _ponds = [];
   bool _isLoading = true;
 
   @override
@@ -28,25 +30,10 @@ class _PondManagementScreenState extends State<PondManagementScreen> {
       final uid = FirebaseAuth.instance.currentUser?.uid;
       if (uid == null) return;
 
-      final snapshot = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(uid)
-          .collection('ponds')
-          .orderBy('createdAt', descending: false)
-          .get();
+      final ponds = await _pondRepository.fetchPonds(uid: uid);
 
       setState(() {
-        _ponds = snapshot.docs.map((doc) {
-          final data = doc.data();
-          return {
-            'id': doc.id,
-            'name': data['name'] ?? '',
-            'fishCount': data['fishCount'] ?? 0,
-            'stockedDate': data['stockedDate'],
-            'harvestDate': data['harvestDate'],
-            'createdAt': data['createdAt'],
-          };
-        }).toList();
+        _ponds = ponds;
         _isLoading = false;
       });
     } catch (e) {
@@ -201,16 +188,12 @@ class _PondManagementScreenState extends State<PondManagementScreen> {
       final uid = FirebaseAuth.instance.currentUser?.uid;
       if (uid == null) return;
 
-      await FirebaseFirestore.instance
-          .collection('users')
-          .doc(uid)
-          .collection('ponds')
-          .add({
-        'name': name,
-        'fishCount': fishCount,
-        'stockedDate': Timestamp.fromDate(stockedDate),
-        'createdAt': FieldValue.serverTimestamp(),
-      });
+      await _pondRepository.addPond(
+        uid: uid,
+        name: name,
+        fishCount: fishCount,
+        stockedDate: stockedDate,
+      );
 
       await _loadPonds();
 
@@ -271,12 +254,7 @@ class _PondManagementScreenState extends State<PondManagementScreen> {
       final uid = FirebaseAuth.instance.currentUser?.uid;
       if (uid == null) return;
 
-      await FirebaseFirestore.instance
-          .collection('users')
-          .doc(uid)
-          .collection('ponds')
-          .doc(pondId)
-          .delete();
+        await _pondRepository.deletePond(uid: uid, pondId: pondId);
 
       setState(() {
         _ponds.removeAt(index);
@@ -380,14 +358,12 @@ class _PondManagementScreenState extends State<PondManagementScreen> {
     );
   }
 
-  Widget _buildPondCard(Map<String, dynamic> pond, int index) {
-    final stockedDate = pond['stockedDate'] as Timestamp?;
-    final sDate = stockedDate?.toDate();
+  Widget _buildPondCard(Pond pond, int index) {
+    final sDate = pond.stockedDate;
     final stockedStr = sDate != null
         ? '${sDate.month}/${sDate.day}/${sDate.year}'
         : 'Not set';
-    final harvestDate = pond['harvestDate'] as Timestamp?;
-    final hDate = harvestDate?.toDate();
+    final hDate = pond.harvestDate;
     final harvestStr = hDate != null
         ? '${hDate.month}/${hDate.day}/${hDate.year}'
         : 'Not set';
@@ -420,7 +396,7 @@ class _PondManagementScreenState extends State<PondManagementScreen> {
           ),
         ),
         title: Text(
-          pond['name'],
+          pond.name,
           style: const TextStyle(
             fontSize: 16,
             fontWeight: FontWeight.bold,
@@ -432,7 +408,7 @@ class _PondManagementScreenState extends State<PondManagementScreen> {
           children: [
             const SizedBox(height: 4),
             Text(
-              '${pond['fishCount']} fish',
+              '${pond.fishCount} fish',
               style: TextStyle(
                 fontSize: 14,
                 color: Colors.grey[600],
@@ -460,12 +436,12 @@ class _PondManagementScreenState extends State<PondManagementScreen> {
           children: [
             IconButton(
               icon: const Icon(Icons.delete_outline, color: Colors.red, size: 22),
-              onPressed: () => _deletePond(pond['id'], index),
+              onPressed: () => _deletePond(pond.id!, index),
             ),
             const Icon(Icons.chevron_right, color: Colors.grey),
           ],
         ),
-        onTap: () => _navigateToPondDetail(pond['id']),
+        onTap: () => _navigateToPondDetail(pond.id!),
       ),
     );
   }

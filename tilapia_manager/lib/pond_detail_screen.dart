@@ -1,25 +1,36 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:tilapia_manager/models/harvest_record.dart';
+import 'package:tilapia_manager/models/pond.dart';
+import 'package:tilapia_manager/services/pond_repository.dart';
 
 class PondDetailScreen extends StatefulWidget {
   final String pondId;
+  final String? testUserId;
+  final PondRepository? pondRepository;
 
-  const PondDetailScreen({super.key, required this.pondId});
+  const PondDetailScreen({
+    super.key,
+    required this.pondId,
+    this.testUserId,
+    this.pondRepository,
+  });
 
   @override
   State<PondDetailScreen> createState() => _PondDetailScreenState();
 }
 
 class _PondDetailScreenState extends State<PondDetailScreen> {
-  Map<String, dynamic>? _pondData;
-  List<Map<String, dynamic>> _harvestHistory = [];
+  late final PondRepository _pondRepository;
+  Pond? _pondData;
+  List<HarvestRecord> _harvestHistory = [];
   bool _isLoading = true;
 
   @override
   void initState() {
     super.initState();
+    _pondRepository = widget.pondRepository ?? PondRepository();
     _loadPondData();
   }
 
@@ -27,46 +38,17 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
     setState(() => _isLoading = true);
 
     try {
-      final uid = FirebaseAuth.instance.currentUser?.uid;
+      final uid = widget.testUserId ?? FirebaseAuth.instance.currentUser?.uid;
       if (uid == null) return;
 
-      // Load pond info
-      final pondDoc = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(uid)
-          .collection('ponds')
-          .doc(widget.pondId)
-          .get();
-
-      if (pondDoc.exists) {
-        _pondData = {
-          'id': pondDoc.id,
-          ...pondDoc.data()!,
-        };
-      }
-
-      // Load harvest history
-      final harvestSnapshot = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(uid)
-          .collection('ponds')
-          .doc(widget.pondId)
-          .collection('harvests')
-          .orderBy('harvestDate', descending: true)
-          .get();
+      final detailData = await _pondRepository.fetchPondDetailData(
+        uid: uid,
+        pondId: widget.pondId,
+      );
 
       setState(() {
-        _harvestHistory = harvestSnapshot.docs.map((doc) {
-          final data = doc.data();
-          return {
-            'id': doc.id,
-            'fishHarvested': data['fishHarvested'] ?? 0,
-            'averageWeight': data['averageWeight'] ?? 0.0,
-            'totalWeight': data['totalWeight'] ?? 0.0,
-            'harvestDate': data['harvestDate'],
-            'notes': data['notes'] ?? '',
-          };
-        }).toList();
+        _pondData = detailData.pond;
+        _harvestHistory = detailData.harvestHistory;
         _isLoading = false;
       });
     } catch (e) {
@@ -77,7 +59,7 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
 
   Future<void> _updateFishCount() async {
     final controller = TextEditingController(
-      text: _pondData?['fishCount']?.toString() ?? '0',
+      text: _pondData?.fishCount.toString() ?? '0',
     );
 
     final result = await showDialog<String>(
@@ -115,15 +97,14 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
 
     if (result != null && result.isNotEmpty) {
       try {
-        final uid = FirebaseAuth.instance.currentUser?.uid;
+        final uid = widget.testUserId ?? FirebaseAuth.instance.currentUser?.uid;
         if (uid == null) return;
 
-        await FirebaseFirestore.instance
-            .collection('users')
-            .doc(uid)
-            .collection('ponds')
-            .doc(widget.pondId)
-            .update({'fishCount': int.parse(result)});
+        await _pondRepository.updateFishCount(
+          uid: uid,
+          pondId: widget.pondId,
+          fishCount: int.parse(result),
+        );
 
         await _loadPondData();
 
@@ -155,15 +136,15 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
     if (date == null) return;
 
     try {
-      final uid = FirebaseAuth.instance.currentUser?.uid;
+      final uid = widget.testUserId ?? FirebaseAuth.instance.currentUser?.uid;
       if (uid == null) return;
 
-      await FirebaseFirestore.instance
-          .collection('users')
-          .doc(uid)
-          .collection('ponds')
-          .doc(widget.pondId)
-          .update({field: Timestamp.fromDate(date)});
+      await _pondRepository.updatePondDate(
+        uid: uid,
+        pondId: widget.pondId,
+        field: field,
+        date: date,
+      );
 
       await _loadPondData();
 
@@ -286,35 +267,32 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
       final fishCount = int.tryParse(fishCountController.text) ?? 0;
       final avgWeight = double.tryParse(avgWeightController.text) ?? 0.0;
       final totalWeight = fishCount * avgWeight;
+      final harvestRecord = HarvestRecord(
+        fishHarvested: fishCount,
+        averageWeight: avgWeight,
+        totalWeight: totalWeight,
+        harvestDate: selectedDate,
+        notes: notesController.text.trim(),
+      );
 
       try {
-        final uid = FirebaseAuth.instance.currentUser?.uid;
+        final uid = widget.testUserId ?? FirebaseAuth.instance.currentUser?.uid;
         if (uid == null) return;
 
-        await FirebaseFirestore.instance
-            .collection('users')
-            .doc(uid)
-            .collection('ponds')
-            .doc(widget.pondId)
-            .collection('harvests')
-            .add({
-          'fishHarvested': fishCount,
-          'averageWeight': avgWeight,
-          'totalWeight': totalWeight,
-          'harvestDate': Timestamp.fromDate(selectedDate),
-          'notes': notesController.text.trim(),
-          'createdAt': FieldValue.serverTimestamp(),
-        });
+        await _pondRepository.addHarvest(
+          uid: uid,
+          pondId: widget.pondId,
+          harvest: harvestRecord,
+        );
 
         // Update pond fish count
-        final currentCount = _pondData?['fishCount'] ?? 0;
+        final currentCount = _pondData?.fishCount ?? 0;
         final newCount = (currentCount - fishCount).clamp(0, double.infinity).toInt();
-        await FirebaseFirestore.instance
-            .collection('users')
-            .doc(uid)
-            .collection('ponds')
-            .doc(widget.pondId)
-            .update({'fishCount': newCount});
+        await _pondRepository.updateFishCount(
+          uid: uid,
+          pondId: widget.pondId,
+          fishCount: newCount,
+        );
 
         await _loadPondData();
 
@@ -349,15 +327,13 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
       );
     }
 
-    final pondName = _pondData?['name'] ?? 'Pond Details';
-    final fishCount = _pondData?['fishCount'] ?? 0;
-    final stockedDate = _pondData?['stockedDate'] as Timestamp?;
-    final sDate = stockedDate?.toDate();
+    final pondName = _pondData?.name ?? 'Pond Details';
+    final fishCount = _pondData?.fishCount ?? 0;
+    final sDate = _pondData?.stockedDate;
     final stockedStr = sDate != null
         ? '${sDate.month}/${sDate.day}/${sDate.year}'
         : 'Not set';
-    final harvestDate = _pondData?['harvestDate'] as Timestamp?;
-    final hDate = harvestDate?.toDate();
+    final hDate = _pondData?.harvestDate;
     final harvestStr = hDate != null
         ? '${hDate.month}/${hDate.day}/${hDate.year}'
         : 'Not set';
@@ -536,7 +512,24 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
     );
   }
 
-  Future<void> _deleteHarvest(String harvestId, int fishHarvested) async {
+  Future<void> _deleteHarvest(HarvestRecord harvest) async {
+    final harvestId = harvest.id;
+    if (harvestId == null || harvestId.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Unable to delete: missing harvest id.'),
+            backgroundColor: Colors.red,
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+          ),
+        );
+      }
+      return;
+    }
+
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -562,26 +555,22 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
     if (confirm != true) return;
 
     try {
-      final uid = FirebaseAuth.instance.currentUser?.uid;
+      final uid = widget.testUserId ?? FirebaseAuth.instance.currentUser?.uid;
       if (uid == null) return;
 
-      await FirebaseFirestore.instance
-          .collection('users')
-          .doc(uid)
-          .collection('ponds')
-          .doc(widget.pondId)
-          .collection('harvests')
-          .doc(harvestId)
-          .delete();
+      await _pondRepository.deleteHarvest(
+        uid: uid,
+        pondId: widget.pondId,
+        harvestId: harvestId,
+      );
 
       // Restore fish count
-      final currentCount = _pondData?['fishCount'] ?? 0;
-      await FirebaseFirestore.instance
-          .collection('users')
-          .doc(uid)
-          .collection('ponds')
-          .doc(widget.pondId)
-          .update({'fishCount': currentCount + fishHarvested});
+      final currentCount = _pondData?.fishCount ?? 0;
+      await _pondRepository.updateFishCount(
+        uid: uid,
+        pondId: widget.pondId,
+        fishCount: currentCount + harvest.fishHarvested,
+      );
 
       await _loadPondData();
 
@@ -602,16 +591,14 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
     }
   }
 
-  Widget _buildHarvestCard(Map<String, dynamic> harvest) {
-    final harvestDate = harvest['harvestDate'] as Timestamp?;
-    final date = harvestDate?.toDate();
+  Widget _buildHarvestCard(HarvestRecord harvest) {
+    final date = harvest.harvestDate;
     final dateStr = date != null
         ? '${date.month}/${date.day}/${date.year}'
         : 'Unknown date';
 
     // Stocked date from the pond data
-    final stockedTs = _pondData?['stockedDate'] as Timestamp?;
-    final sDate = stockedTs?.toDate();
+    final sDate = _pondData?.stockedDate;
     final stockedDateStr = sDate != null
         ? '${sDate.month}/${sDate.day}/${sDate.year}'
         : 'Not set';
@@ -677,7 +664,7 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
               Row(
                 children: [
                   Text(
-                    '${harvest['fishHarvested']} fish',
+                    '${harvest.fishHarvested} fish',
                     style: const TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.bold,
@@ -686,10 +673,7 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
                   ),
                   const SizedBox(width: 4),
                   IconButton(
-                    onPressed: () => _deleteHarvest(
-                      harvest['id'],
-                      harvest['fishHarvested'] ?? 0,
-                    ),
+                    onPressed: () => _deleteHarvest(harvest),
                     icon: const Icon(Icons.delete_outline, color: Colors.red, size: 20),
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(),
@@ -705,21 +689,21 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
               Expanded(
                 child: _buildHarvestInfo(
                   'Avg Weight',
-                  '${harvest['averageWeight']} kg',
+                  '${harvest.averageWeight} kg',
                 ),
               ),
               Expanded(
                 child: _buildHarvestInfo(
                   'Total Weight',
-                  '${harvest['totalWeight'].toStringAsFixed(1)} kg',
+                  '${harvest.totalWeight.toStringAsFixed(1)} kg',
                 ),
               ),
             ],
           ),
-          if (harvest['notes'].isNotEmpty) ...[
+          if (harvest.notes.isNotEmpty) ...[
             const SizedBox(height: 12),
             Text(
-              harvest['notes'],
+              harvest.notes,
               style: TextStyle(
                 fontSize: 14,
                 color: Colors.grey[600],

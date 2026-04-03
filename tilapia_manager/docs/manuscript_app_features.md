@@ -40,7 +40,7 @@ The Tilapia detector service loads a TensorFlow Lite model and classifies fish s
 4. Grower
 5. Finisher
 
-It returns stage, confidence, estimated size, and feed recommendations. For videos, the service analyzes multiple frames and uses vote-based aggregation.
+It returns stage, confidence, representative size, stage size range, weight range, and feed recommendations. For videos, the service analyzes multiple frames and uses vote-based aggregation.
 
 ### 2.5 Reliability and Offline Behavior
 The system uses resilient read/write operations with retry logic. When network-dependent save operations fail, scan jobs are written to a local queue and synchronized once connectivity becomes available.
@@ -146,9 +146,8 @@ Key features:
 1. Automatic image preparation for preview efficiency.
 2. Model initialization and immediate inference after screen load.
 3. Classification outcomes:
-   - Not tilapia (re-capture flow)
-   - Low confidence (quality warning and retry)
-   - Valid result (detailed feed guidance)
+   - Uncertain classification (quality warning and retry)
+   - Valid stage result (detailed feed guidance)
 4. Pond selection before save.
 5. Storage of scan result under selected pond in Firestore.
 6. Update of pond-level `latestScan` summary for dashboard display.
@@ -156,12 +155,14 @@ Key features:
 
 Result payload includes:
 
-1. Estimated size.
-2. Confidence.
-3. Stage and stage number.
-4. Feed type, amount, and frequency.
-5. Next stage and estimated days to transition.
-6. Saved local image path for recall.
+1. Representative stage size.
+2. Stage size range.
+3. Approximate weight range.
+4. Confidence.
+5. Stage and stage number.
+6. Feed type, amount, and frequency.
+7. Next stage and estimated days to transition.
+8. Saved local image path for recall.
 
 ### 4.8 Video Preview Screen (Video Analysis)
 Purpose: Multi-frame AI analysis workflow for short videos.
@@ -253,12 +254,20 @@ Key features:
 ## 5. Cross-Cutting Functional Capabilities
 
 ### 5.1 AI Stage-to-Feeding Translation
-The detector maps predicted size ranges to stage-specific feeding plans. Each result includes feed type, feeding percentage, feeding frequency, and progression estimates to the next stage.
+The detector maps stage predictions to stage-specific feeding plans and reference growth ranges. Size and weight are reported as stage-derived references, not direct pixel measurements. Each result includes feed type, feeding percentage, feeding frequency, and progression estimates to the next stage.
 
-### 5.2 Robust Network Handling
+### 5.2 Confidence and Decision Policy
+The current production policy applies a single uncertainty gate:
+
+1. If confidence is below 60%, the output is labeled as uncertain classification.
+2. If confidence is 60% or higher, the top predicted stage is accepted.
+
+Important note: confidence is a model score and not a calibrated probability. Threshold choice must therefore be validated empirically on local farm data.
+
+### 5.3 Robust Network Handling
 Network-aware helpers identify transient connectivity failures and apply retry behavior. User-facing messages distinguish network issues from permission-related failures.
 
-### 5.3 Offline Queue and Deferred Sync
+### 5.4 Offline Queue and Deferred Sync
 When saving scan results fails due to network instability:
 
 1. A structured job is serialized locally.
@@ -267,7 +276,7 @@ When saving scan results fails due to network instability:
 
 This reduces data loss risk in low-connectivity aquaculture environments.
 
-### 5.4 Performance Diagnostics (Debug-Oriented)
+### 5.5 Performance Diagnostics (Debug-Oriented)
 The app includes optional diagnostic instrumentation that records:
 
 1. Source type (image or video).
@@ -277,7 +286,80 @@ The app includes optional diagnostic instrumentation that records:
 
 Controls are intentionally hidden from production users unless debug-unlocked.
 
-## 6. End-to-End User Journey
+## 6. Confidence-Threshold Validation Protocol
+This protocol defines how to replace heuristic threshold selection with evidence-based calibration.
+
+### 6.1 Objective
+Select a confidence threshold that balances:
+
+1. Safety: minimize wrong accepted classifications.
+2. Coverage: retain enough accepted predictions for operational use.
+3. Practicality: avoid excessive re-capture burden.
+
+### 6.2 Validation Dataset Design
+Build a labeled validation set from your target deployment context.
+
+1. Include all five classes with balanced or explicitly weighted sampling.
+2. Capture real-world variability: lighting, turbidity, camera angles, distances, and fish density.
+3. Include at least 200 to 500 samples per class when feasible for stable threshold curves.
+4. Keep this set separate from training and augmentation sources.
+
+### 6.3 Evaluation Procedure
+For each sample:
+
+1. Run inference once using the app-equivalent preprocessing pipeline.
+2. Record ground-truth class, predicted class, and top confidence.
+3. Sweep threshold values (example: 40%, 45%, ..., 95%).
+4. At each threshold $t$, accept predictions where confidence $>= t$ and mark others as uncertain.
+
+### 6.4 Metrics to Compute at Each Threshold
+Let:
+
+1. Accepted = samples with confidence $>= t$.
+2. CorrectAccepted = accepted samples where predicted class equals ground truth.
+3. IncorrectAccepted = accepted samples where predicted class is wrong.
+4. Total = all validation samples.
+
+Compute:
+
+1. Accepted Accuracy = $CorrectAccepted / Accepted$.
+2. Coverage = $Accepted / Total$.
+3. False Acceptance Rate (FAR) = $IncorrectAccepted / Total$.
+4. Uncertainty Rate = $1 - Coverage$.
+
+### 6.5 Threshold Selection Rule (Recommended)
+Select the smallest threshold that simultaneously satisfies your target constraints, for example:
+
+1. Accepted Accuracy $>= 0.90$.
+2. FAR $<= 0.05$.
+3. Coverage $>= 0.60$.
+
+If no threshold satisfies all constraints, prioritize safety first (Accepted Accuracy, FAR), then optimize coverage.
+
+### 6.6 Reporting Template (Fill With Experimental Results)
+| Threshold (%) | Accepted Accuracy | Coverage | FAR | Uncertainty Rate | Decision |
+|---|---|---|---|---|---|
+| 40 |  |  |  |  |  |
+| 45 |  |  |  |  |  |
+| 50 |  |  |  |  |  |
+| 55 |  |  |  |  |  |
+| 60 |  |  |  |  |  |
+| 65 |  |  |  |  |  |
+| 70 |  |  |  |  |  |
+| 75 |  |  |  |  |  |
+| 80 |  |  |  |  |  |
+| 85 |  |  |  |  |  |
+| 90 |  |  |  |  |  |
+| 95 |  |  |  |  |  |
+
+### 6.7 Practical Deployment Notes
+
+1. Recalibrate threshold whenever model weights or preprocessing change.
+2. Recalibrate after major seasonal/environmental changes in pond conditions.
+3. Keep a fixed holdout set for version-to-version comparability.
+4. Document selected threshold and rationale in release notes and thesis methodology.
+
+## 7. End-to-End User Journey
 A typical operational cycle is:
 
 1. User signs in.
@@ -288,7 +370,7 @@ A typical operational cycle is:
 6. If offline, data is queued and later synchronized.
 7. User consults Analytics for feed-cost tracking and Profile/Account Settings for farm management.
 
-## 7. Conclusion
+## 8. Conclusion
 TilapAI Manager provides a complete, screen-integrated aquaculture workflow, from authentication and pond setup to AI-driven growth assessment, feeding guidance, financial monitoring, and offline-resilient record keeping. The combined architecture of Flutter, Firebase, TensorFlow Lite, and queue-based synchronization enables practical deployment in real farm conditions where connectivity and device capacity may vary.
 
 This manuscript section can be incorporated into Chapter III (System Design and Implementation) or Chapter IV (Results and Discussion), depending on adviser formatting requirements.

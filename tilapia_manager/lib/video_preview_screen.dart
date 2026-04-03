@@ -6,9 +6,11 @@ import 'package:tilapia_manager/services/tilapia_detector.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:tilapia_manager/models/scan_record.dart';
 import 'package:tilapia_manager/services/network_resilience.dart';
 import 'package:tilapia_manager/services/pending_scan_queue.dart';
 import 'package:tilapia_manager/services/performance_diagnostics.dart';
+import 'package:tilapia_manager/services/scan_repository.dart';
 
 class VideoPreviewScreen extends StatefulWidget {
   final String videoPath;
@@ -36,6 +38,7 @@ class _VideoPreviewScreenState extends State<VideoPreviewScreen> {
 
   Map<String, dynamic> _analysisResults = {};
   final TilapiaDetector _detector = TilapiaDetector();
+  final ScanRepository _scanRepository = ScanRepository();
 
   // Extracted frame paths
   List<String> _framePaths = [];
@@ -327,12 +330,6 @@ class _VideoPreviewScreenState extends State<VideoPreviewScreen> {
 
     String? imageUrl;
     try {
-      final pondRef = FirebaseFirestore.instance
-          .collection('users')
-          .doc(uid)
-          .collection('ponds')
-          .doc(selectedPond['id']);
-
       // Save best frame locally
       try {
         final bestFramePath = _analysisResults['bestFramePath'] as String?;
@@ -349,49 +346,18 @@ class _VideoPreviewScreenState extends State<VideoPreviewScreen> {
         debugPrint('Failed to save image locally: $e');
       }
 
-      // Save scan results under the selected pond
-      final scanPayload = {
-        'size': _analysisResults['size'],
-        'confidence': _analysisResults['confidence'],
-        'stage': _analysisResults['stage'],
-        'stageNumber': _analysisResults['stageNumber'],
-        'feedType': _analysisResults['feedType'],
-        'feedAmount': _analysisResults['feedAmount'],
-        'feedFrequency': _analysisResults['feedFrequency'],
-        'nextStage': _analysisResults['nextStage'],
-        'daysToNextStage': _analysisResults['daysToNextStage'],
-        'imageUrl': imageUrl,
-        'pondName': selectedPond['name'],
-        'scanType': 'video',
-        'framesAnalyzed': _analysisResults['framesAnalyzed'],
-      };
-
-      final scanRef = await runWithRetry(
-        () => pondRef.collection('scans').add({
-          ...scanPayload,
-          'scannedAt': FieldValue.serverTimestamp(),
-        }),
+      final scanRecord = ScanRecord.fromAnalysisMap(
+        _analysisResults,
+        scanType: 'video',
+        imageUrl: imageUrl,
+        pondName: selectedPond['name'] as String?,
+        framesAnalyzed: (_analysisResults['framesAnalyzed'] as num?)?.toInt(),
       );
 
-      final latestScanPayload = {
-        'size': _analysisResults['size'],
-        'confidence': _analysisResults['confidence'],
-        'stage': _analysisResults['stage'],
-        'stageNumber': _analysisResults['stageNumber'],
-        'feedType': _analysisResults['feedType'],
-        'scanType': 'video',
-        'framesAnalyzed': _analysisResults['framesAnalyzed'],
-        'imageUrl': imageUrl,
-      };
-
-      await runWithRetry(
-        () => pondRef.set({
-          'latestScan': {
-            'scanId': scanRef.id,
-            ...latestScanPayload,
-            'scannedAt': FieldValue.serverTimestamp(),
-          },
-        }, SetOptions(merge: true)),
+      await _scanRepository.saveScanAndLatest(
+        uid: uid,
+        pondId: selectedPond['id'] as String,
+        scanRecord: scanRecord,
       );
 
       // Best effort: flush any previously queued scan saves now that we are online.
@@ -414,32 +380,14 @@ class _VideoPreviewScreenState extends State<VideoPreviewScreen> {
       debugPrint('Error saving results: $e');
       if (isLikelyNetworkError(e)) {
         try {
-          final queueScanPayload = {
-            'size': _analysisResults['size'],
-            'confidence': _analysisResults['confidence'],
-            'stage': _analysisResults['stage'],
-            'stageNumber': _analysisResults['stageNumber'],
-            'feedType': _analysisResults['feedType'],
-            'feedAmount': _analysisResults['feedAmount'],
-            'feedFrequency': _analysisResults['feedFrequency'],
-            'nextStage': _analysisResults['nextStage'],
-            'daysToNextStage': _analysisResults['daysToNextStage'],
-            'imageUrl': imageUrl,
-            'pondName': selectedPond['name'],
-            'scanType': 'video',
-            'framesAnalyzed': _analysisResults['framesAnalyzed'],
-          };
-
-          final queueLatestPayload = {
-            'size': _analysisResults['size'],
-            'confidence': _analysisResults['confidence'],
-            'stage': _analysisResults['stage'],
-            'stageNumber': _analysisResults['stageNumber'],
-            'feedType': _analysisResults['feedType'],
-            'scanType': 'video',
-            'framesAnalyzed': _analysisResults['framesAnalyzed'],
-            'imageUrl': imageUrl,
-          };
+          final queuedRecord = ScanRecord.fromAnalysisMap(
+            _analysisResults,
+            scanType: 'video',
+            imageUrl: imageUrl,
+            pondName: selectedPond['name'] as String?,
+            framesAnalyzed: (_analysisResults['framesAnalyzed'] as num?)?.toInt(),
+          );
+          final queueLatestPayload = queuedRecord.toLatestScanSummary();
 
           await PendingScanQueue.enqueue(
             uid,
@@ -448,7 +396,7 @@ class _VideoPreviewScreenState extends State<VideoPreviewScreen> {
               pondName: (selectedPond['name'] as String?) ?? 'Unknown Pond',
               scanType: 'video',
               queuedAtEpochMs: DateTime.now().millisecondsSinceEpoch,
-              scanData: queueScanPayload,
+              scanData: queuedRecord,
               latestScanData: queueLatestPayload,
             ),
           );
@@ -826,8 +774,8 @@ class _VideoPreviewScreenState extends State<VideoPreviewScreen> {
               Expanded(
                 child: _buildInfoCard(
                   icon: Icons.straighten,
-                  label: 'Fish Size',
-                  value: '${_analysisResults['size']} cm',
+                  label: 'Est. Size Range',
+                  value: (_analysisResults['sizeRangeCm'] ?? '${_analysisResults['size']} cm').toString(),
                   color: const Color(0xFF0066CC),
                 ),
               ),
@@ -835,7 +783,7 @@ class _VideoPreviewScreenState extends State<VideoPreviewScreen> {
               Expanded(
                 child: _buildInfoCard(
                   icon: Icons.layers,
-                  label: 'Growth Stage',
+                  label: 'Predicted Growth Stage',
                   value: _analysisResults['stage'],
                   color: const Color(0xFF00B4D8),
                 ),
@@ -844,6 +792,26 @@ class _VideoPreviewScreenState extends State<VideoPreviewScreen> {
           ),
 
           const SizedBox(height: 24),
+
+          _buildRecommendationCard(
+            icon: Icons.monitor_weight,
+            title: 'Approx Weight',
+            value: (_analysisResults['weightRangeG'] ?? 'N/A').toString(),
+            color: const Color(0xFF6D4C41),
+          ),
+
+          const SizedBox(height: 8),
+
+          Text(
+            'Reference only: size and weight are derived from predicted stage, not direct physical measurement.',
+            style: TextStyle(
+              fontSize: 12,
+              color: Colors.grey[600],
+              height: 1.4,
+            ),
+          ),
+
+          const SizedBox(height: 16),
 
           // Vote Summary Card
           if (_analysisResults['voteSummary'] != null) ...[
@@ -922,9 +890,9 @@ class _VideoPreviewScreenState extends State<VideoPreviewScreen> {
             const SizedBox(height: 24),
           ],
 
-          // Feed Recommendations
+          // Recommended feed plan
           const Text(
-            'Feed Recommendations',
+            'Recommended Feed Plan',
             style: TextStyle(
               fontSize: 20,
               fontWeight: FontWeight.bold,

@@ -1,0 +1,15 @@
+# Node artifacts (applies across repository)
+**/node_modules/
+**/.cache/
+**/.npm/
+**/firebase-debug.log
+**/firestore-debug.log
+**/ui-debug.log
+
+# Keep local envs and editor folders out of commits
+.venv/
+.venv-1/
+.vscode/
+
+# Accidental npm artifact at repository root
+/package-lock.json

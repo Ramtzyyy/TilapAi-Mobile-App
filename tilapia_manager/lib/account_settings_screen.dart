@@ -1,10 +1,22 @@
 import 'package:flutter/material.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:tilapia_manager/models/pond.dart';
+import 'package:tilapia_manager/models/user_farm_profile.dart';
 import 'package:tilapia_manager/pond_management_screen.dart';
+import 'package:tilapia_manager/services/pond_repository.dart';
+import 'package:tilapia_manager/services/user_profile_repository.dart';
 
 class AccountSettingsScreen extends StatefulWidget {
-  const AccountSettingsScreen({super.key});
+  const AccountSettingsScreen({
+    super.key,
+    this.testUserId,
+    this.pondRepository,
+    this.userProfileRepository,
+  });
+
+  final String? testUserId;
+  final PondRepository? pondRepository;
+  final UserProfileRepository? userProfileRepository;
 
   @override
   State<AccountSettingsScreen> createState() => _AccountSettingsScreenState();
@@ -14,14 +26,19 @@ class _AccountSettingsScreenState extends State<AccountSettingsScreen> {
   final _formKey = GlobalKey<FormState>();
   final _farmNameController = TextEditingController();
   final _locationController = TextEditingController();
+  late final PondRepository _pondRepository;
+  late final UserProfileRepository _userProfileRepository;
   
   bool _isLoading = true;
   bool _isSaving = false;
-  List<Map<String, dynamic>> _ponds = [];
+  List<Pond> _ponds = [];
 
   @override
   void initState() {
     super.initState();
+    _pondRepository = widget.pondRepository ?? PondRepository();
+    _userProfileRepository =
+        widget.userProfileRepository ?? UserProfileRepository();
     _loadFarmData();
   }
 
@@ -36,39 +53,21 @@ class _AccountSettingsScreenState extends State<AccountSettingsScreen> {
     setState(() => _isLoading = true);
     
     try {
-      final uid = FirebaseAuth.instance.currentUser?.uid;
-      if (uid == null) return;
+      final resolvedUid = widget.testUserId ?? FirebaseAuth.instance.currentUser?.uid;
+      if (resolvedUid == null) return;
 
       // Load farm profile
-      final farmDoc = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(uid)
-          .get();
-
-      if (farmDoc.exists) {
-        final data = farmDoc.data();
-        _farmNameController.text = data?['farmName'] ?? '';
-        _locationController.text = data?['location'] ?? '';
+      final profile = await _userProfileRepository.fetchFarmProfile(uid: resolvedUid);
+      if (profile != null) {
+        _farmNameController.text = profile.farmName;
+        _locationController.text = profile.location;
       }
 
       // Load ponds
-      final pondsSnapshot = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(uid)
-          .collection('ponds')
-          .orderBy('createdAt', descending: false)
-          .get();
+      final ponds = await _pondRepository.fetchPonds(uid: resolvedUid);
 
       setState(() {
-        _ponds = pondsSnapshot.docs.map((doc) {
-          final data = doc.data();
-          return {
-            'id': doc.id,
-            'name': data['name'] ?? '',
-            'fishCount': data['fishCount'] ?? 0,
-            'createdAt': data['createdAt'],
-          };
-        }).toList();
+        _ponds = ponds;
         _isLoading = false;
       });
     } catch (e) {
@@ -83,23 +82,20 @@ class _AccountSettingsScreenState extends State<AccountSettingsScreen> {
     setState(() => _isSaving = true);
 
     try {
-      final user = FirebaseAuth.instance.currentUser;
-      if (user == null) {
+      final uid = widget.testUserId ?? FirebaseAuth.instance.currentUser?.uid;
+      if (uid == null) {
         throw Exception('User not authenticated. Please sign in again.');
       }
-
-      final uid = user.uid;
       debugPrint('Saving farm profile for user: $uid');
 
-      // Use a simpler approach without serverTimestamp which can cause issues
-      await FirebaseFirestore.instance
-          .collection('users')
-          .doc(uid)
-          .set({
-        'farmName': _farmNameController.text.trim(),
-        'location': _locationController.text.trim(),
-        'updatedAt': DateTime.now().toIso8601String(),
-      }, SetOptions(merge: true));
+      await _userProfileRepository.saveFarmProfile(
+        uid: uid,
+        profile: UserFarmProfile(
+          farmName: _farmNameController.text.trim(),
+          location: _locationController.text.trim(),
+          updatedAt: DateTime.now(),
+        ),
+      );
 
       debugPrint('Farm profile saved successfully');
 
@@ -370,7 +366,7 @@ class _AccountSettingsScreenState extends State<AccountSettingsScreen> {
     );
   }
 
-  Widget _buildPondCard(Map<String, dynamic> pond) {
+  Widget _buildPondCard(Pond pond) {
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(20),
@@ -405,7 +401,7 @@ class _AccountSettingsScreenState extends State<AccountSettingsScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  pond['name'],
+                  pond.name,
                   style: const TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.bold,
@@ -414,7 +410,7 @@ class _AccountSettingsScreenState extends State<AccountSettingsScreen> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '${pond['fishCount']} fish',
+                  '${pond.fishCount} fish',
                   style: TextStyle(
                     fontSize: 14,
                     color: Colors.grey[600],

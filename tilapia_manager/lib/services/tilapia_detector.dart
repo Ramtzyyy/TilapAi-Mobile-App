@@ -4,7 +4,8 @@ import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
 import 'package:tflite_flutter/tflite_flutter.dart';
 
-/// Service class for TensorFlow Lite fish detection and size estimation
+/// Service class for TensorFlow Lite tilapia stage classification with
+/// stage-based size and weight reference ranges.
 class TilapiaDetector {
   // Shared interpreter cache reused across detector instances/screens.
   static Interpreter? _sharedInterpreter;
@@ -18,7 +19,6 @@ class TilapiaDetector {
   static const int numChannels = 3; // RGB
   static const int numClasses = 5;  // Fry, Booster, Starter, Grower, Finisher
   static const double confidenceThreshold = 60.0; // below this = low quality
-  static const double notTilapiaThreshold = 30.0; // below this = not a tilapia
 
   // Class labels matching model output order
   static const List<String> classLabels = [
@@ -156,21 +156,9 @@ static const List<double> classSizes = [
       print('Confidence: ${confidence.toStringAsFixed(1)}%');
       print('All scores: $scores');
 
-      // If confidence is below notTilapiaThreshold, it's likely not a tilapia
-      if (confidence < notTilapiaThreshold) {
-        return {
-          'isNotTilapia': true,
-          'isLowConfidence': false,
-          'confidence': double.parse(confidence.toStringAsFixed(1)),
-          'allScores': scores,
-        };
-      }
-
-      // If confidence is below confidenceThreshold but above notTilapiaThreshold,
-      // the image is likely blurred or low quality
+      // Low confidence means uncertain classification for this stage model.
       if (confidence < confidenceThreshold) {
         return {
-          'isNotTilapia': false,
           'isLowConfidence': true,
           'confidence': double.parse(confidence.toStringAsFixed(1)),
           'allScores': scores,
@@ -182,6 +170,10 @@ static const List<double> classSizes = [
 
       return {
         'size': predictedSize,
+        'representativeSizeCm': feedInfo['representativeSizeCm'],
+        'sizeRangeCm': feedInfo['sizeRangeCm'],
+        'weightRangeG': feedInfo['weightRangeG'],
+        'sizeMode': feedInfo['sizeMode'],
         'confidence': double.parse(confidence.toStringAsFixed(1)),
         'detectedClass': detectedLabel,
         'allScores': scores,
@@ -200,10 +192,13 @@ static const List<double> classSizes = [
     }
   }
 
-  /// Determine feed stage and recommendations based on fish size
+  /// Determine feed stage and recommendations based on representative size.
+  /// Note: this does not directly measure fish length from pixels.
   Map<String, dynamic> _getFeedStageInfo(double size) {
     String stage;
     int stageNumber;
+    String sizeRangeCm;
+    String weightRangeG;
     String feedType;
     String feedAmount;
     String feedFrequency;
@@ -215,7 +210,9 @@ static const List<double> classSizes = [
       // Fry stage (0-2.5 cm)
       stage = 'Fry';
       stageNumber = 1;
-      feedType = 'Fry Mash';
+      sizeRangeCm = '0-2.5 cm';
+      weightRangeG = '< 5 g';
+      feedType = 'Powder / Crumble (high protein)';
       feedAmount = '10-15% body weight';
       feedFrequency = '4-6 times daily';
       nextStage = 'Booster';
@@ -231,7 +228,9 @@ static const List<double> classSizes = [
       // Booster stage (2.5-5 cm)
       stage = 'Booster';
       stageNumber = 2;
-      feedType = 'Booster Feed';
+      sizeRangeCm = '2.5-5 cm';
+      weightRangeG = '5-20 g';
+      feedType = 'Crumble / Micro-pellet';
       feedAmount = '8-10% body weight';
       feedFrequency = '3-4 times daily';
       nextStage = 'Starter';
@@ -247,7 +246,9 @@ static const List<double> classSizes = [
       // Starter stage (5-10 cm)
       stage = 'Starter';
       stageNumber = 3;
-      feedType = 'Starter Feed';
+      sizeRangeCm = '5-10 cm';
+      weightRangeG = '20-80 g';
+      feedType = 'Small pellets (1-2 mm)';
       feedAmount = '5-7% body weight';
       feedFrequency = '2-3 times daily';
       nextStage = 'Grower';
@@ -263,7 +264,9 @@ static const List<double> classSizes = [
       // Grower stage (10-20 cm)
       stage = 'Grower';
       stageNumber = 4;
-      feedType = 'Grower Feed';
+      sizeRangeCm = '10-20 cm';
+      weightRangeG = '80-250 g';
+      feedType = 'Grower pellets (3-4 mm)';
       feedAmount = '3-5% body weight';
       feedFrequency = '2-3 times daily';
       nextStage = 'Finisher';
@@ -279,7 +282,9 @@ static const List<double> classSizes = [
       // Finisher stage (20+ cm)
       stage = 'Finisher';
       stageNumber = 5;
-      feedType = 'Finisher Feed';
+      sizeRangeCm = '20+ cm';
+      weightRangeG = '250 g+';
+      feedType = 'Larger pellets (4-6 mm)';
       feedAmount = '2-3% body weight';
       feedFrequency = '2 times daily';
       nextStage = 'Harvest Ready';
@@ -296,6 +301,10 @@ static const List<double> classSizes = [
     return {
       'stage': stage,
       'stageNumber': stageNumber,
+      'representativeSizeCm': size,
+      'sizeRangeCm': sizeRangeCm,
+      'weightRangeG': weightRangeG,
+      'sizeMode': 'stage_representative_range',
       'feedType': feedType,
       'feedAmount': feedAmount,
       'feedFrequency': feedFrequency,
@@ -458,6 +467,10 @@ static const List<double> classSizes = [
 
     return {
       'size': predictedSize,
+      'representativeSizeCm': feedInfo['representativeSizeCm'],
+      'sizeRangeCm': feedInfo['sizeRangeCm'],
+      'weightRangeG': feedInfo['weightRangeG'],
+      'sizeMode': feedInfo['sizeMode'],
       'confidence': double.parse(confidence.toStringAsFixed(1)),
       'detectedClass': detectedLabel,
       'stage': feedInfo['stage'],

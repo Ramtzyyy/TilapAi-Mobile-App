@@ -325,7 +325,7 @@ class _ScanScreenState extends State<ScanScreen> {
                               ),
                               SizedBox(height: 2),
                               Text(
-                                'Analyze fish size & get recommendations',
+                                'Predict growth stage, approximate size range, and feed plan',
                                 style: TextStyle(
                                   color: Colors.white,
                                   fontSize: 15,

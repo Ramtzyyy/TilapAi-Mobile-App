@@ -1,0 +1,34 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // User profile root and all app data are owner-scoped under /users/{uid}
+    match /users/{userId} {
+      allow read, create, update, delete: if isOwner(userId);
+
+      match /ponds/{pondId} {
+        allow read, create, update, delete: if isOwner(userId);
+
+        match /scans/{scanId} {
+          allow read, create, update, delete: if isOwner(userId);
+        }
+
+        match /harvests/{harvestId} {
+          allow read, create, update, delete: if isOwner(userId);
+        }
+      }
+    }
+
+    // Deny everything else by default.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

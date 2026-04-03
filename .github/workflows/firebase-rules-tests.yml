@@ -1,0 +1,32 @@
+name: Firebase Rules Tests
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - master
+
+jobs:
+  firestore-rules:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tilapia_manager/firebase_rules_tests
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: tilapia_manager/firebase_rules_tests/package-lock.json
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Run Firestore rules tests
+        run: npm run test:rules

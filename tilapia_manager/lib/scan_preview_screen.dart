@@ -5,9 +5,12 @@ import 'package:tilapia_manager/services/tilapia_detector.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:tilapia_manager/models/latest_scan_summary.dart';
+import 'package:tilapia_manager/models/scan_record.dart';
 import 'package:tilapia_manager/services/network_resilience.dart';
 import 'package:tilapia_manager/services/pending_scan_queue.dart';
 import 'package:tilapia_manager/services/performance_diagnostics.dart';
+import 'package:tilapia_manager/services/scan_repository.dart';
 import 'package:image/image.dart' as img;
 
 class ScanPreviewScreen extends StatefulWidget {
@@ -26,7 +29,6 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
   bool _isAnalyzing = false;
   bool _showResults = false;
   bool _hasError = false;
-  bool _isNotTilapia = false;
   bool _isLowConfidence = false;
   String _errorMessage = '';
   
@@ -35,6 +37,7 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
   
   // TFLite detector instance
   final TilapiaDetector _detector = TilapiaDetector();
+  final ScanRepository _scanRepository = ScanRepository();
   String? _previewImagePath;
 
   int _previewCacheWidth(BuildContext context) {
@@ -144,21 +147,10 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
         inferenceMs: inferenceStopwatch.elapsedMilliseconds,
         totalMs: totalStopwatch.elapsedMilliseconds,
       );
-      
-      if (results['isNotTilapia'] == true) {
-        setState(() {
-          _isAnalyzing = false;
-          _isNotTilapia = true;
-          _isLowConfidence = false;
-          _analysisResults = results;
-        });
-        return;
-      }
 
       if (results['isLowConfidence'] == true) {
         setState(() {
           _isAnalyzing = false;
-          _isNotTilapia = false;
           _isLowConfidence = true;
           _analysisResults = results;
         });
@@ -168,7 +160,6 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
       setState(() {
         _analysisResults = results;
         _isAnalyzing = false;
-        _isNotTilapia = false;
         _isLowConfidence = false;
         _showResults = true;
       });
@@ -300,12 +291,6 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
 
     String? imageUrl;
     try {
-      final pondRef = FirebaseFirestore.instance
-          .collection('users')
-          .doc(uid)
-          .collection('ponds')
-          .doc(selectedPond['id']);
-
       // Save image locally
       try {
         final imageFile = File(widget.imagePath);
@@ -319,45 +304,17 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
         debugPrint('Failed to save image locally: $e');
       }
 
-      // Save scan results under the selected pond
-      final scanPayload = {
-        'size': _analysisResults['size'],
-        'confidence': _analysisResults['confidence'],
-        'stage': _analysisResults['stage'],
-        'stageNumber': _analysisResults['stageNumber'],
-        'feedType': _analysisResults['feedType'],
-        'feedAmount': _analysisResults['feedAmount'],
-        'feedFrequency': _analysisResults['feedFrequency'],
-        'nextStage': _analysisResults['nextStage'],
-        'daysToNextStage': _analysisResults['daysToNextStage'],
-        'imageUrl': imageUrl,
-        'pondName': selectedPond['name'],
-      };
-
-      final scanRef = await runWithRetry(
-        () => pondRef.collection('scans').add({
-          ...scanPayload,
-          'scannedAt': FieldValue.serverTimestamp(),
-        }),
+      final scanRecord = ScanRecord.fromAnalysisMap(
+        _analysisResults,
+        scanType: 'image',
+        imageUrl: imageUrl,
+        pondName: selectedPond['name'] as String?,
       );
 
-      final latestScanPayload = {
-        'size': _analysisResults['size'],
-        'confidence': _analysisResults['confidence'],
-        'stage': _analysisResults['stage'],
-        'stageNumber': _analysisResults['stageNumber'],
-        'feedType': _analysisResults['feedType'],
-        'imageUrl': imageUrl,
-      };
-
-      await runWithRetry(
-        () => pondRef.set({
-          'latestScan': {
-            'scanId': scanRef.id,
-            ...latestScanPayload,
-            'scannedAt': FieldValue.serverTimestamp(),
-          },
-        }, SetOptions(merge: true)),
+      await _scanRepository.saveScanAndLatest(
+        uid: uid,
+        pondId: selectedPond['id'] as String,
+        scanRecord: scanRecord,
       );
 
       // Best effort: flush any previously queued scan saves now that we are online.
@@ -385,28 +342,13 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
       debugPrint('Error saving results: $e');
       if (isLikelyNetworkError(e)) {
         try {
-          final queueScanPayload = {
-            'size': _analysisResults['size'],
-            'confidence': _analysisResults['confidence'],
-            'stage': _analysisResults['stage'],
-            'stageNumber': _analysisResults['stageNumber'],
-            'feedType': _analysisResults['feedType'],
-            'feedAmount': _analysisResults['feedAmount'],
-            'feedFrequency': _analysisResults['feedFrequency'],
-            'nextStage': _analysisResults['nextStage'],
-            'daysToNextStage': _analysisResults['daysToNextStage'],
-            'imageUrl': imageUrl,
-            'pondName': selectedPond['name'],
-          };
-
-          final queueLatestPayload = {
-            'size': _analysisResults['size'],
-            'confidence': _analysisResults['confidence'],
-            'stage': _analysisResults['stage'],
-            'stageNumber': _analysisResults['stageNumber'],
-            'feedType': _analysisResults['feedType'],
-            'imageUrl': imageUrl,
-          };
+          final queuedRecord = ScanRecord.fromAnalysisMap(
+            _analysisResults,
+            scanType: 'image',
+            imageUrl: imageUrl,
+            pondName: selectedPond['name'] as String?,
+          );
+          final queueLatestPayload = queuedRecord.toLatestScanSummary();
 
           await PendingScanQueue.enqueue(
             uid,
@@ -415,7 +357,7 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
               pondName: (selectedPond['name'] as String?) ?? 'Unknown Pond',
               scanType: 'image',
               queuedAtEpochMs: DateTime.now().millisecondsSinceEpoch,
-              scanData: queueScanPayload,
+              scanData: queuedRecord,
               latestScanData: queueLatestPayload,
             ),
           );
@@ -546,9 +488,7 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
                 ),
                 child: _hasError
                     ? _buildErrorView()
-                    : _isNotTilapia
-                        ? _buildNotTilapiaView()
-                        : _isLowConfidence
+                    : _isLowConfidence
                             ? _buildLowConfidenceView()
                             : _isAnalyzing
                                 ? _buildAnalyzingView()
@@ -560,68 +500,6 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
           ],
         ),
       ),
-    );
-  }
-
-  Widget _buildNotTilapiaView() {
-    return Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Container(
-          padding: const EdgeInsets.all(30),
-          decoration: BoxDecoration(
-            color: Colors.red.withOpacity(0.1),
-            shape: BoxShape.circle,
-          ),
-          child: const Icon(
-            Icons.block,
-            color: Colors.red,
-            size: 60,
-          ),
-        ),
-        const SizedBox(height: 30),
-        const Text(
-          'Not a Tilapia',
-          style: TextStyle(
-            fontSize: 24,
-            fontWeight: FontWeight.bold,
-            color: Color(0xFF1A1A1A),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 40),
-          child: Text(
-            'The image doesn\'t appear to be a tilapia fish.\nPlease re-capture with a clear tilapia photo.',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 15,
-              color: Colors.grey[600],
-              height: 1.5,
-            ),
-          ),
-        ),
-        const SizedBox(height: 30),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 40),
-          child: SizedBox(
-            width: double.infinity,
-            child: ElevatedButton.icon(
-              onPressed: _retakeScan,
-              icon: const Icon(Icons.camera_alt),
-              label: const Text('Re-capture'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.red,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ],
     );
   }
 
@@ -643,7 +521,7 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
         ),
         const SizedBox(height: 30),
         const Text(
-          'Low Quality Image',
+          'Uncertain Classification',
           style: TextStyle(
             fontSize: 24,
             fontWeight: FontWeight.bold,
@@ -654,7 +532,7 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 40),
           child: Text(
-            'Please re-capture to get a better quality\ntilapia image. The photo appears to be blurred.',
+            'Confidence is below the acceptance threshold.\nPlease recapture with clearer framing and lighting.',
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 15,
@@ -765,7 +643,7 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
         ),
         const SizedBox(height: 12),
         const Text(
-          'AI is measuring size and determining\nfeed stage',
+          'AI is classifying growth stage and deriving\nreference size/weight ranges',
           textAlign: TextAlign.center,
           style: TextStyle(
             fontSize: 15,
@@ -890,8 +768,8 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
               Expanded(
                 child: _buildInfoCard(
                   icon: Icons.straighten,
-                  label: 'Fish Size',
-                  value: '${_analysisResults['size']} cm',
+                  label: 'Est. Size Range',
+                  value: (_analysisResults['sizeRangeCm'] ?? '${_analysisResults['size']} cm').toString(),
                   color: const Color(0xFF0066CC),
                 ),
               ),
@@ -899,7 +777,7 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
               Expanded(
                 child: _buildInfoCard(
                   icon: Icons.layers,
-                  label: 'Growth Stage',
+                  label: 'Predicted Growth Stage',
                   value: _analysisResults['stage'],
                   color: const Color(0xFF00B4D8),
                 ),
@@ -909,9 +787,29 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
 
           const SizedBox(height: 24),
 
-          // Feed Recommendations
+          _buildRecommendationCard(
+            icon: Icons.monitor_weight,
+            title: 'Approx Weight',
+            value: (_analysisResults['weightRangeG'] ?? 'N/A').toString(),
+            color: const Color(0xFF6D4C41),
+          ),
+
+          const SizedBox(height: 8),
+
+          Text(
+            'Reference only: size and weight are derived from predicted stage, not direct physical measurement.',
+            style: TextStyle(
+              fontSize: 12,
+              color: Colors.grey[600],
+              height: 1.4,
+            ),
+          ),
+
+          const SizedBox(height: 16),
+
+          // Recommended feed plan
           const Text(
-            'Feed Recommendations',
+            'Recommended Feed Plan',
             style: TextStyle(
               fontSize: 20,
               fontWeight: FontWeight.bold,

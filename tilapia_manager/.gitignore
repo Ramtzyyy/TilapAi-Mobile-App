@@ -43,3 +43,11 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Node / Firebase rules test artifacts
+**/node_modules/
+**/.cache/
+**/.npm/
+**/firebase-debug.log
+**/firestore-debug.log
+**/ui-debug.log

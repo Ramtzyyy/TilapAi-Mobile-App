@@ -1,18 +1,20 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:tilapia_manager/models/latest_scan_summary.dart';
+import 'package:tilapia_manager/models/scan_record.dart';
 import 'package:tilapia_manager/services/network_resilience.dart';
+import 'package:tilapia_manager/services/scan_repository.dart';
 
 class PendingScanJob {
   final String pondId;
   final String pondName;
   final String scanType;
   final int queuedAtEpochMs;
-  final Map<String, dynamic> scanData;
-  final Map<String, dynamic> latestScanData;
+  final ScanRecord scanData;
+  final LatestScanSummary latestScanData;
 
   const PendingScanJob({
     required this.pondId,
@@ -32,21 +34,24 @@ class PendingScanJob {
       'pondName': pondName,
       'scanType': scanType,
       'queuedAtEpochMs': queuedAtEpochMs,
-      'scanData': scanData,
-      'latestScanData': latestScanData,
+      'scanData': scanData.toMap(),
+      'latestScanData': latestScanData.toMap(),
     };
   }
 
   factory PendingScanJob.fromJson(Map<String, dynamic> json) {
-    final scanData = Map<String, dynamic>.from(json['scanData'] as Map);
-    final latestScanData =
-        Map<String, dynamic>.from(json['latestScanData'] as Map);
+    final scanData = ScanRecord.fromMap(
+      Map<String, dynamic>.from(json['scanData'] as Map),
+    );
+    final latestScanData = LatestScanSummary.fromMap(
+      Map<String, dynamic>.from(json['latestScanData'] as Map),
+    );
 
     final pondName = (json['pondName'] as String?) ??
-        (scanData['pondName'] as String?) ??
+        scanData.pondName ??
         'Unknown Pond';
     final scanType = (json['scanType'] as String?) ??
-        (scanData['scanType'] as String?) ??
+        scanData.scanType ??
         'image';
     final queuedAtEpochMs = (json['queuedAtEpochMs'] as int?) ??
         DateTime.now().millisecondsSinceEpoch;
@@ -125,37 +130,18 @@ class PendingScanQueue {
       return 0;
     }
 
+    final scanRepository = ScanRepository();
     final List<PendingScanJob> remaining = [];
     int synced = 0;
 
-    for (final job in jobs) {
+    for (int i = 0; i < jobs.length; i++) {
+      final job = jobs[i];
       try {
-        final pondRef = FirebaseFirestore.instance
-            .collection('users')
-            .doc(uid)
-            .collection('ponds')
-            .doc(job.pondId);
-
-        final scanPayload = {
-          ...job.scanData,
-          'scannedAt': FieldValue.serverTimestamp(),
-        };
-
-        final scanRef = await runWithRetry(
-          () => pondRef.collection('scans').add(scanPayload),
-        );
-
-        final latestPayload = {
-          ...job.latestScanData,
-          'scanId': scanRef.id,
-          'scannedAt': FieldValue.serverTimestamp(),
-        };
-
-        await runWithRetry(
-          () => pondRef.set(
-            {'latestScan': latestPayload},
-            SetOptions(merge: true),
-          ),
+        await scanRepository.saveScanAndLatestWithSummary(
+          uid: uid,
+          pondId: job.pondId,
+          scanRecord: job.scanData,
+          latestSummary: job.latestScanData,
         );
 
         synced++;
@@ -163,7 +149,7 @@ class PendingScanQueue {
         if (isLikelyNetworkError(e)) {
           // Keep current and remaining jobs for next sync attempt.
           remaining.add(job);
-          remaining.addAll(jobs.skip(jobs.indexOf(job) + 1));
+          remaining.addAll(jobs.skip(i + 1));
           break;
         }
 
