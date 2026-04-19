@@ -4,7 +4,7 @@ const {onCall, HttpsError} = require("firebase-functions/v2/https");
 
 admin.initializeApp();
 const db = admin.firestore();
-const GROQ_API_KEY = "YOUR_GROQ_API_KEY";
+const GROQ_API_KEY = { value: () => "YOUR_GROQ_API_KEY" };
 
 const DEFAULT_MODEL = "llama-3.3-70b-versatile";
 const GROQ_BASE_URL = "https://api.groq.com/openai/v1/chat/completions";
@@ -229,7 +229,7 @@ exports.explainScanAssistant = onCall(
       };
 
       const text = await runGroq({
-        apiKey: GROQ_API_KEY,
+        apiKey: GROQ_API_KEY.value(),
         systemPrompt: strictAquacultureSystemPrompt(
             "Explain scan result in 4 bullets: stage, confidence meaning, feeding advice, next step.",
         ),
@@ -263,7 +263,7 @@ exports.weeklyFarmSummaryAssistant = onCall(
       }
 
       const text = await runGroq({
-        apiKey: GROQ_API_KEY,
+        apiKey: GROQ_API_KEY.value(),
         systemPrompt: strictAquacultureSystemPrompt(
             "Generate a weekly farm summary with key concerns and top 3 next actions.",
         ),
@@ -297,7 +297,7 @@ exports.comparePondsAssistant = onCall(
       }
 
       const text = await runGroq({
-        apiKey: GROQ_API_KEY,
+        apiKey: GROQ_API_KEY.value(),
         systemPrompt: strictAquacultureSystemPrompt(
             "Compare pondA and pondB. Identify which needs attention first and suggest practical next actions.",
         ),
@@ -331,7 +331,7 @@ exports.dashboardInsightAssistant = onCall(
       }
 
       const text = await runGroq({
-        apiKey: GROQ_API_KEY,
+        apiKey: GROQ_API_KEY.value(),
         systemPrompt: strictAquacultureSystemPrompt(
             "Return exactly one short sentence suitable for a dashboard AI Insight card.",
         ),
