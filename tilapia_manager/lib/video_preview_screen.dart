@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'dart:io';
 import 'package:video_player/video_player.dart';
 import 'package:video_thumbnail/video_thumbnail.dart';
+import 'package:tilapia_manager/services/ai_assistant_service.dart';
 import 'package:tilapia_manager/services/tilapia_detector.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -32,13 +34,18 @@ class _VideoPreviewScreenState extends State<VideoPreviewScreen> {
   bool _isAnalyzing = false;
   bool _showResults = false;
   bool _hasError = false;
+  bool _isAiExplanationLoading = false;
+  bool _aiExplanationWasCached = false;
   String _errorMessage = '';
+  String? _aiExplanationText;
+  String? _aiExplanationError;
   String _statusMessage = '';
   double _progress = 0.0;
 
   Map<String, dynamic> _analysisResults = {};
   final TilapiaDetector _detector = TilapiaDetector();
   final ScanRepository _scanRepository = ScanRepository();
+  final AiAssistantService _aiAssistantService = AiAssistantService();
 
   // Extracted frame paths
   List<String> _framePaths = [];
@@ -154,6 +161,10 @@ class _VideoPreviewScreenState extends State<VideoPreviewScreen> {
       _isExtracting = true;
       _isAnalyzing = false;
       _hasError = false;
+      _isAiExplanationLoading = false;
+      _aiExplanationText = null;
+      _aiExplanationError = null;
+      _aiExplanationWasCached = false;
       _statusMessage = 'Preparing video analysis...';
       _progress = 0.0;
     });
@@ -207,6 +218,8 @@ class _VideoPreviewScreenState extends State<VideoPreviewScreen> {
         _showResults = true;
         _progress = 1.0;
       });
+
+      unawaited(_generateAiExplanation());
     } catch (e) {
       debugPrint('Error in video analysis: $e');
       setState(() {
@@ -233,6 +246,84 @@ class _VideoPreviewScreenState extends State<VideoPreviewScreen> {
 
   void _retakeScan() {
     Navigator.pop(context);
+  }
+
+  String _buildFeedingAdvice() {
+    final feedType = (_analysisResults['feedType'] ?? '').toString().trim();
+    final amount = (_analysisResults['feedAmount'] ?? '').toString().trim();
+    final frequency = (_analysisResults['feedFrequency'] ?? '').toString().trim();
+
+    final List<String> segments = [];
+    if (feedType.isNotEmpty) {
+      segments.add(feedType);
+    }
+    if (amount.isNotEmpty) {
+      segments.add(amount);
+    }
+    if (frequency.isNotEmpty) {
+      segments.add(frequency);
+    }
+
+    return segments.isEmpty
+        ? 'Follow the current feed plan and monitor fish behavior daily.'
+        : segments.join(' | ');
+  }
+
+  String _buildNextStep() {
+    final nextStage = (_analysisResults['nextStage'] ?? '').toString().trim();
+    final daysValue = (_analysisResults['daysToNextStage'] as num?)?.toInt();
+
+    if (nextStage.isNotEmpty && daysValue != null && daysValue > 0) {
+      return 'Target transition to $nextStage in about $daysValue days while monitoring growth consistency.';
+    }
+    if (nextStage.isNotEmpty) {
+      return 'Prepare for the next stage: $nextStage.';
+    }
+    return 'Continue monitoring growth and repeat scan later this week.';
+  }
+
+  Future<void> _generateAiExplanation() async {
+    if (_analysisResults.isEmpty) {
+      return;
+    }
+
+    setState(() {
+      _isAiExplanationLoading = true;
+      _aiExplanationError = null;
+      _aiExplanationWasCached = false;
+    });
+
+    try {
+      final result = await _aiAssistantService.explainScan(
+        stage: (_analysisResults['stage'] ?? 'Unknown').toString(),
+        confidence: (_analysisResults['confidence'] as num?)?.toDouble() ?? 0,
+        feedingAdvice: _buildFeedingAdvice(),
+        nextStep: _buildNextStep(),
+      );
+
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        _aiExplanationText = result.text;
+        _aiExplanationWasCached = result.cached;
+      });
+    } catch (_) {
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        _aiExplanationError = 'AI explanation unavailable right now.';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isAiExplanationLoading = false;
+        });
+      }
+    }
   }
 
   Future<void> _saveResults() async {
@@ -921,6 +1012,67 @@ class _VideoPreviewScreenState extends State<VideoPreviewScreen> {
             title: 'Frequency',
             value: _analysisResults['feedFrequency'],
             color: const Color(0xFF4CAF50),
+          ),
+
+          const SizedBox(height: 24),
+
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF9FBFF),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: const Color(0xFF0066CC).withOpacity(0.18),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.auto_awesome,
+                      color: Color(0xFF0066CC),
+                      size: 20,
+                    ),
+                    const SizedBox(width: 8),
+                    const Text(
+                      'AI Scan Explanation',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF1A1A1A),
+                      ),
+                    ),
+                    const Spacer(),
+                    if (_aiExplanationWasCached)
+                      Text(
+                        'cached',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: Colors.grey[600],
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  _isAiExplanationLoading
+                      ? 'Generating practical explanation...'
+                      : _aiExplanationText ??
+                          _aiExplanationError ??
+                          'AI explanation will appear here.',
+                  style: TextStyle(
+                    fontSize: 14,
+                    height: 1.5,
+                    color: _aiExplanationError == null
+                        ? const Color(0xFF334455)
+                        : Colors.red[700],
+                  ),
+                ),
+              ],
+            ),
           ),
 
           const SizedBox(height: 24),

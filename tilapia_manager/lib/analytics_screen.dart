@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:tilapia_manager/models/pond.dart';
+import 'package:tilapia_manager/services/ai_assistant_service.dart';
 
 class AnalyticsScreen extends StatefulWidget {
   const AnalyticsScreen({super.key, this.openFeedCostTools = false});
@@ -15,6 +16,7 @@ class AnalyticsScreen extends StatefulWidget {
 
 class _AnalyticsScreenState extends State<AnalyticsScreen> {
   int _selectedIndex = 2; // Analytics tab is selected
+  final AiAssistantService _aiAssistantService = AiAssistantService();
 
   // Controllers for input fields
   final TextEditingController _fryMashKgController = TextEditingController();
@@ -50,6 +52,12 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   String _fastestPondLabel = 'No scan data yet';
   String _harvestEtaLabel = 'Need more stage scans';
   String _underperformingPondLabel = 'No scan data yet';
+  List<Pond> _pondModels = const [];
+  bool _weeklySummaryLoading = false;
+  String? _weeklySummaryText;
+  String? _weeklySummaryError;
+  DateTime? _weeklySummaryUpdatedAt;
+  bool _weeklySummaryWasCached = false;
   int _stagnationAlertCount = 0;
   List<String> _stagnationPonds = const [];
   final Map<String, double> _feedTypeSpend = {
@@ -185,6 +193,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
 
     if (mounted) {
       setState(() {
+        _pondModels = ponds;
         _ponds = snapshot.docs.map((doc) {
           final data = doc.data();
           return {'id': doc.id, 'name': (data['name'] ?? 'Unnamed') as String};
@@ -201,6 +210,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         _decisionLoading = false;
       });
     }
+
+    _generateWeeklySummary();
   }
 
   double _asDouble(dynamic value) {
@@ -214,6 +225,138 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   }
 
   String _formatPeso(double amount) => '₱${amount.toStringAsFixed(0)}';
+
+  String _formatSummaryUpdatedAt(DateTime time) {
+    final hh = time.hour.toString().padLeft(2, '0');
+    final mm = time.minute.toString().padLeft(2, '0');
+    return '${time.month}/${time.day} $hh:$mm';
+  }
+
+  Future<Map<String, dynamic>> _buildWeeklySummaryMetrics() async {
+    final now = DateTime.now();
+    final pondCount = _pondModels.length;
+    final totalFishCount =
+        _pondModels.fold<int>(0, (sum, pond) => sum + pond.fishCount);
+
+    final recentScans = <Map<String, dynamic>>[];
+    final pondsNotRecentlyScanned = <String>[];
+
+    for (final pond in _pondModels) {
+      final scan = pond.latestScan;
+      if (scan == null || scan.scannedAt == null) {
+        pondsNotRecentlyScanned.add(pond.name);
+        continue;
+      }
+
+      final daysSinceScan = now.difference(scan.scannedAt!).inDays;
+      if (daysSinceScan >= 10) {
+        pondsNotRecentlyScanned.add(pond.name);
+      }
+
+      recentScans.add({
+        'pondName': pond.name,
+        'stage': scan.stage,
+        'confidence': scan.confidence,
+        'daysSinceScan': daysSinceScan,
+      });
+    }
+
+    recentScans.sort((a, b) {
+      final left = a['daysSinceScan'] as int;
+      final right = b['daysSinceScan'] as int;
+      return left.compareTo(right);
+    });
+
+    final highestFeedCosts = <Map<String, dynamic>>[];
+    try {
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid != null) {
+        final feedSnapshot = await FirebaseFirestore.instance
+            .collection('feedHistory')
+            .where('uid', isEqualTo: uid)
+            .orderBy('date', descending: true)
+            .limit(80)
+            .get();
+
+        final stageCost = <String, double>{};
+        for (final doc in feedSnapshot.docs) {
+          final data = doc.data();
+          final entries = {
+            'Fry Mash': _asDouble(data['fryMash']) * _asDouble(data['fryMashPrice']),
+            'Booster': _asDouble(data['booster']) * _asDouble(data['boosterPrice']),
+            'Starter': _asDouble(data['starter']) * _asDouble(data['starterPrice']),
+            'Grower': _asDouble(data['grower']) * _asDouble(data['growerPrice']),
+            'Finisher': _asDouble(data['finisher']) * _asDouble(data['finisherPrice']),
+          };
+
+          entries.forEach((stage, value) {
+            stageCost[stage] = (stageCost[stage] ?? 0) + value;
+          });
+        }
+
+        final sorted = stageCost.entries.toList()
+          ..sort((a, b) => b.value.compareTo(a.value));
+
+        for (final entry in sorted.take(5)) {
+          highestFeedCosts.add({
+            'feedType': entry.key,
+            'cost': double.parse(entry.value.toStringAsFixed(2)),
+          });
+        }
+      }
+    } catch (_) {
+      // Continue even if feed-cost metrics query fails.
+    }
+
+    return {
+      'pondCount': pondCount,
+      'totalFishCount': totalFishCount,
+      'recentScans': recentScans.take(8).toList(growable: false),
+      'highestFeedCosts': highestFeedCosts,
+      'pondsNotRecentlyScanned':
+          pondsNotRecentlyScanned.take(10).toList(growable: false),
+    };
+  }
+
+  Future<void> _generateWeeklySummary() async {
+    if (_weeklySummaryLoading) {
+      return;
+    }
+
+    setState(() {
+      _weeklySummaryLoading = true;
+      _weeklySummaryError = null;
+    });
+
+    try {
+      final metrics = await _buildWeeklySummaryMetrics();
+      final result = await _aiAssistantService.weeklySummary(metrics);
+
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        _weeklySummaryText = result.text;
+        _weeklySummaryWasCached = result.cached;
+        _weeklySummaryUpdatedAt = DateTime.now();
+      });
+    } catch (_) {
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        _weeklySummaryError = 'Weekly summary unavailable. Try again.';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _weeklySummaryLoading = false;
+        });
+      }
+    }
+  }
 
   Widget _buildDecisionCard({
     required IconData icon,
@@ -899,6 +1042,72 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                       children: [
                         _buildDecisionDashboardSection(),
                         const SizedBox(height: 20),
+                        Container(
+                          width: double.infinity,
+                          margin: const EdgeInsets.only(bottom: 16),
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF3F7FF),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: const Color(0xFF0066CC).withOpacity(0.2),
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  const Icon(
+                                    Icons.summarize,
+                                    color: Color(0xFF0066CC),
+                                    size: 20,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  const Text(
+                                    'Weekly AI Summary',
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF1A1A1A),
+                                    ),
+                                  ),
+                                  const Spacer(),
+                                  TextButton(
+                                    onPressed: _weeklySummaryLoading
+                                        ? null
+                                        : _generateWeeklySummary,
+                                    child: Text(
+                                      _weeklySummaryLoading ? 'Loading...' : 'Refresh',
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              Text(
+                                _weeklySummaryText ??
+                                    _weeklySummaryError ??
+                                    'Generating summary from pond count, fish total, recent scans, and feed costs...',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: _weeklySummaryError == null
+                                      ? const Color(0xFF334455)
+                                      : Colors.red[700],
+                                  height: 1.4,
+                                ),
+                              ),
+                              if (_weeklySummaryUpdatedAt != null) ...[
+                                const SizedBox(height: 6),
+                                Text(
+                                  'Updated: ${_formatSummaryUpdatedAt(_weeklySummaryUpdatedAt!)}${_weeklySummaryWasCached ? ' (cached)' : ''}',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: Colors.grey[600],
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
 
                         if (_showFeedCostTools) ...[
                         // Feed Calculator Card

@@ -2,8 +2,10 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:tilapia_manager/models/pond.dart';
 import 'package:tilapia_manager/pond_management_screen.dart';
+import 'package:tilapia_manager/services/ai_assistant_service.dart';
 import 'package:tilapia_manager/services/home_dashboard_service.dart';
 import 'package:tilapia_manager/services/network_resilience.dart';
 import 'package:tilapia_manager/services/pending_scan_queue.dart';
@@ -42,11 +44,18 @@ class _HomeScreenState extends State<HomeScreen> {
   int _pondsWithLatestScan = 0;
   final HomeDashboardService _homeDashboardService = HomeDashboardService();
   final PendingSyncController _pendingSyncController = PendingSyncController();
+  final AiAssistantService _aiAssistantService = AiAssistantService();
   int _pondsWithStageData = 0;
   bool _hasWeeklyGrowthData = false;
   bool _pondsLoading = true;
   bool _isOfflineState = false;
   String _offlineMessage = '';
+  bool _weeklySummaryLoading = false;
+  String? _weeklySummaryText;
+  String? _weeklySummaryError;
+  DateTime? _weeklySummaryUpdatedAt;
+  bool _weeklySummaryWasCached = false;
+  String? _aiConfigError;
   final Map<String, ImageProvider> _thumbnailProviderCache = {};
 
   bool get _pendingSyncInProgress => _pendingSyncController.isSyncInProgress;
@@ -79,6 +88,7 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     _pendingSyncController.addListener(_handlePendingSyncChanged);
     _loadPonds();
+    unawaited(_runAiConfigurationHealthCheck());
   }
 
   @override
@@ -214,6 +224,162 @@ class _HomeScreenState extends State<HomeScreen> {
       }
     } catch (e) {
       debugPrint('Pending scan sync skipped: $e');
+    }
+  }
+
+  Future<void> _runAiConfigurationHealthCheck() async {
+    try {
+      await _aiAssistantService.validateConfiguration();
+      if (!mounted) return;
+      setState(() {
+        _aiConfigError = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _aiConfigError = 'AI setup issue: Check your Groq API key.';
+      });
+    }
+  }
+
+  String _formatSummaryUpdatedAt(DateTime time) {
+    final hh = time.hour.toString().padLeft(2, '0');
+    final mm = time.minute.toString().padLeft(2, '0');
+    return '${time.month}/${time.day} $hh:$mm';
+  }
+
+  Future<Map<String, dynamic>> _buildWeeklySummaryMetrics(String uid) async {
+    await _refreshPendingSyncCount(uid);
+    final ponds = await _homeDashboardService.loadPondsForFeedStages(uid);
+
+    final now = DateTime.now();
+    final pondCount = ponds.length;
+    final totalFishCount = ponds.fold<int>(0, (sum, pond) => sum + pond.fishCount);
+
+    final recentScans = <Map<String, dynamic>>[];
+    final pondsNotRecentlyScanned = <String>[];
+
+    for (final pond in ponds) {
+      final scan = pond.latestScan;
+      if (scan == null || scan.scannedAt == null) {
+        pondsNotRecentlyScanned.add(pond.name);
+        continue;
+      }
+
+      final daysSinceScan = now.difference(scan.scannedAt!).inDays;
+      if (daysSinceScan >= 10) {
+        pondsNotRecentlyScanned.add(pond.name);
+      }
+
+      recentScans.add({
+        'pondName': pond.name,
+        'stage': scan.stage,
+        'confidence': scan.confidence,
+        'daysSinceScan': daysSinceScan,
+      });
+    }
+
+    recentScans.sort((a, b) {
+      final left = a['daysSinceScan'] as int;
+      final right = b['daysSinceScan'] as int;
+      return left.compareTo(right);
+    });
+
+    final highestFeedCosts = <Map<String, dynamic>>[];
+    try {
+      final feedSnapshot = await FirebaseFirestore.instance
+          .collection('feedHistory')
+          .where('uid', isEqualTo: uid)
+          .orderBy('date', descending: true)
+          .limit(80)
+          .get();
+
+      final stageCost = <String, double>{};
+      for (final doc in feedSnapshot.docs) {
+        final data = doc.data();
+        final entries = {
+          'Fry Mash': _toDouble(data['fryMash']) * _toDouble(data['fryMashPrice']),
+          'Booster': _toDouble(data['booster']) * _toDouble(data['boosterPrice']),
+          'Starter': _toDouble(data['starter']) * _toDouble(data['starterPrice']),
+          'Grower': _toDouble(data['grower']) * _toDouble(data['growerPrice']),
+          'Finisher': _toDouble(data['finisher']) * _toDouble(data['finisherPrice']),
+        };
+
+        entries.forEach((stage, value) {
+          stageCost[stage] = (stageCost[stage] ?? 0) + value;
+        });
+      }
+
+      final sorted = stageCost.entries.toList()
+        ..sort((a, b) => b.value.compareTo(a.value));
+
+      for (final entry in sorted.take(5)) {
+        highestFeedCosts.add({
+          'feedType': entry.key,
+          'cost': double.parse(entry.value.toStringAsFixed(2)),
+        });
+      }
+    } catch (_) {
+      // Continue without feed-cost insights if this query fails.
+    }
+
+    return {
+      'pondCount': pondCount,
+      'totalFishCount': totalFishCount,
+      'recentScans': recentScans.take(8).toList(growable: false),
+      'pendingSync': _pendingSyncCount,
+      'highestFeedCosts': highestFeedCosts,
+      'pondsNotRecentlyScanned': pondsNotRecentlyScanned.take(10).toList(growable: false),
+    };
+  }
+
+  double _toDouble(dynamic value) {
+    if (value is num) {
+      return value.toDouble();
+    }
+    if (value is String) {
+      return double.tryParse(value) ?? 0;
+    }
+    return 0;
+  }
+
+  Future<void> _generateWeeklySummary(String uid) async {
+    if (_weeklySummaryLoading) {
+      return;
+    }
+
+    setState(() {
+      _weeklySummaryLoading = true;
+      _weeklySummaryError = null;
+    });
+
+    try {
+      final metrics = await _buildWeeklySummaryMetrics(uid);
+      final result = await _aiAssistantService.weeklySummary(metrics);
+
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        _weeklySummaryText = result.text;
+        _weeklySummaryWasCached = result.cached;
+        _weeklySummaryUpdatedAt = DateTime.now();
+      });
+    } catch (_) {
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        _weeklySummaryError = 'Weekly summary unavailable. Try again.';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _weeklySummaryLoading = false;
+        });
+      }
     }
   }
 
@@ -617,6 +783,44 @@ class _HomeScreenState extends State<HomeScreen> {
                                 const SizedBox(width: 8),
                                 TextButton(
                                   onPressed: _loadPonds,
+                                  child: const Text('Retry'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        if (_aiConfigError != null)
+                          Container(
+                            width: double.infinity,
+                            margin: const EdgeInsets.only(bottom: 16),
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFFF3E0),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: Colors.orange.withOpacity(0.45),
+                              ),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Icon(
+                                  Icons.key_off,
+                                  color: Colors.orange,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    _aiConfigError!,
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      color: Color(0xFF7A4A00),
+                                      height: 1.4,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                TextButton(
+                                  onPressed: _runAiConfigurationHealthCheck,
                                   child: const Text('Retry'),
                                 ),
                               ],

@@ -26,6 +26,13 @@ service cloud.firestore {
       }
     }
 
+    // Client-side Groq key access (free-tier setup).
+    // Warning: any signed-in user can read this key.
+    match /config/groq {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
     // Deny everything else by default.
     match /{document=**} {
       allow read, write: if false;

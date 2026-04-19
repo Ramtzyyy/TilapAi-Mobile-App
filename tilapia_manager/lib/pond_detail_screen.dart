@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:tilapia_manager/models/harvest_record.dart';
 import 'package:tilapia_manager/models/pond.dart';
+import 'package:tilapia_manager/services/ai_assistant_service.dart';
 import 'package:tilapia_manager/services/pond_repository.dart';
 
 class PondDetailScreen extends StatefulWidget {
@@ -23,9 +25,16 @@ class PondDetailScreen extends StatefulWidget {
 
 class _PondDetailScreenState extends State<PondDetailScreen> {
   late final PondRepository _pondRepository;
+  AiAssistantService? _aiAssistantService;
   Pond? _pondData;
+  Pond? _comparisonPond;
   List<HarvestRecord> _harvestHistory = [];
   bool _isLoading = true;
+  bool _isComparing = false;
+  String? _compareResultText;
+  String? _compareError;
+  DateTime? _compareUpdatedAt;
+  bool _compareWasCached = false;
 
   @override
   void initState() {
@@ -314,6 +323,273 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
     }
   }
 
+  String _formatCompareUpdatedAt(DateTime time) {
+    final hh = time.hour.toString().padLeft(2, '0');
+    final mm = time.minute.toString().padLeft(2, '0');
+    return '${time.month}/${time.day} $hh:$mm';
+  }
+
+  Future<Pond?> _pickComparisonPond() async {
+    final uid = widget.testUserId ?? FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) {
+      return null;
+    }
+
+    final ponds = await _pondRepository.fetchPonds(uid: uid);
+    final choices = ponds.where((pond) => pond.id != widget.pondId).toList(growable: false);
+
+    if (choices.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Add another pond first to compare.'),
+            backgroundColor: Colors.orange,
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+          ),
+        );
+      }
+      return null;
+    }
+
+    return showModalBottomSheet<Pond>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 12),
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.grey[300],
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: Text(
+                  'Choose Pond to Compare',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: choices.length,
+                  itemBuilder: (context, index) {
+                    final pond = choices[index];
+                    final latestStage = pond.latestScan?.stage ?? 'No scan yet';
+                    return ListTile(
+                      leading: const Icon(Icons.water, color: Color(0xFF0066CC)),
+                      title: Text(pond.name),
+                      subtitle: Text('${pond.fishCount} fish • $latestStage'),
+                      onTap: () => Navigator.pop(ctx, pond),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  double _asDouble(dynamic value) {
+    if (value is num) {
+      return value.toDouble();
+    }
+    if (value is String) {
+      return double.tryParse(value) ?? 0;
+    }
+    return 0;
+  }
+
+  Future<double> _weeklyFeedCostForPond(String uid, String pondId) async {
+    final since = Timestamp.fromDate(
+      DateTime.now().subtract(const Duration(days: 7)),
+    );
+
+    try {
+      final snapshot = await FirebaseFirestore.instance
+          .collection('feedHistory')
+          .where('uid', isEqualTo: uid)
+          .where('pondId', isEqualTo: pondId)
+          .where('date', isGreaterThanOrEqualTo: since)
+          .limit(120)
+          .get();
+
+      double total = 0;
+      for (final doc in snapshot.docs) {
+        final data = doc.data();
+        final savedTotal = _asDouble(data['total']);
+        if (savedTotal > 0) {
+          total += savedTotal;
+          continue;
+        }
+
+        total += _asDouble(data['fryMash']) * _asDouble(data['fryMashPrice']);
+        total += _asDouble(data['booster']) * _asDouble(data['boosterPrice']);
+        total += _asDouble(data['starter']) * _asDouble(data['starterPrice']);
+        total += _asDouble(data['grower']) * _asDouble(data['growerPrice']);
+        total += _asDouble(data['finisher']) * _asDouble(data['finisherPrice']);
+      }
+
+      return double.parse(total.toStringAsFixed(2));
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  Future<double> _averageRecentConfidence(String uid, String pondId) async {
+    try {
+      final scansSnapshot = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .collection('ponds')
+          .doc(pondId)
+          .collection('scans')
+          .orderBy('scannedAt', descending: true)
+          .limit(5)
+          .get();
+
+      if (scansSnapshot.docs.isEmpty) {
+        return 0;
+      }
+
+      double sum = 0;
+      int count = 0;
+      for (final doc in scansSnapshot.docs) {
+        final confidence = _asDouble(doc.data()['confidence']);
+        if (confidence <= 0) {
+          continue;
+        }
+        sum += confidence;
+        count++;
+      }
+
+      if (count == 0) {
+        return 0;
+      }
+
+      return double.parse((sum / count).toStringAsFixed(1));
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  Map<String, dynamic> _buildFallbackSummary(Pond pond) {
+    final latest = pond.latestScan;
+    final daysSince = latest?.scannedAt == null
+        ? 3650
+        : DateTime.now().difference(latest!.scannedAt!).inDays;
+
+    return {
+      'name': pond.name,
+      'fishCount': pond.fishCount,
+      'latestStage': latest?.stage ?? 'Unknown',
+      'daysSinceLastScan': daysSince,
+      'averageConfidence': latest?.confidence ?? 0,
+      'weeklyFeedCost': 0,
+    };
+  }
+
+  Future<Map<String, dynamic>> _buildPondSummary(String uid, Pond pond) async {
+    final latest = pond.latestScan;
+    if (latest == null) {
+      return _buildFallbackSummary(pond);
+    }
+
+    final daysSince = latest.scannedAt == null
+        ? 3650
+        : DateTime.now().difference(latest.scannedAt!).inDays;
+    final avgConfidence = pond.id == null
+        ? latest.confidence
+        : await _averageRecentConfidence(uid, pond.id!);
+    final weeklyFeedCost = pond.id == null
+        ? 0
+        : await _weeklyFeedCostForPond(uid, pond.id!);
+
+    return {
+      'name': pond.name,
+      'fishCount': pond.fishCount,
+      'latestStage': latest.stage,
+      'daysSinceLastScan': daysSince,
+      'averageConfidence': avgConfidence > 0 ? avgConfidence : latest.confidence,
+      'weeklyFeedCost': weeklyFeedCost,
+    };
+  }
+
+  Future<void> _runPondComparison() async {
+    final currentPond = _pondData;
+    if (currentPond == null) {
+      return;
+    }
+
+    final selected = await _pickComparisonPond();
+    if (selected == null) {
+      return;
+    }
+
+    final uid = widget.testUserId ?? FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) {
+      return;
+    }
+
+    setState(() {
+      _comparisonPond = selected;
+      _isComparing = true;
+      _compareError = null;
+      _compareWasCached = false;
+    });
+
+    try {
+      final pondA = await _buildPondSummary(uid, currentPond);
+      final pondB = await _buildPondSummary(uid, selected);
+      final aiAssistantService = _aiAssistantService ??= AiAssistantService();
+
+      final result = await aiAssistantService.comparePonds(
+        pondA: pondA,
+        pondB: pondB,
+      );
+
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        _compareResultText = result.text;
+        _compareUpdatedAt = DateTime.now();
+        _compareWasCached = result.cached;
+      });
+    } catch (_) {
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        _compareError = 'Comparison unavailable right now. Please try again.';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isComparing = false;
+        });
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
@@ -451,6 +727,98 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
                       ),
                     ),
                   ),
+                ],
+              ),
+            ),
+
+            const SizedBox(height: 24),
+
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(20),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withOpacity(0.05),
+                    blurRadius: 10,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.compare_arrows,
+                        color: Color(0xFF0066CC),
+                        size: 22,
+                      ),
+                      const SizedBox(width: 8),
+                      const Text(
+                        'Pond Comparison Assistant',
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF1A1A1A),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    _comparisonPond == null
+                        ? 'Compare this pond against another pond to identify which needs attention first.'
+                        : 'Comparing ${_pondData?.name ?? 'Current pond'} vs ${_comparisonPond!.name}',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: Colors.grey[700],
+                      height: 1.4,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  ElevatedButton.icon(
+                    onPressed: _isComparing ? null : _runPondComparison,
+                    icon: const Icon(Icons.auto_awesome),
+                    label: Text(_isComparing ? 'Comparing...' : 'Compare With Another Pond'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF0066CC),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 12,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    _compareResultText ??
+                        _compareError ??
+                        'AI comparison result will appear here after selecting a second pond.',
+                    style: TextStyle(
+                      fontSize: 14,
+                      height: 1.5,
+                      color: _compareError == null
+                          ? const Color(0xFF334455)
+                          : Colors.red[700],
+                    ),
+                  ),
+                  if (_compareUpdatedAt != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      'Updated: ${_formatCompareUpdatedAt(_compareUpdatedAt!)}${_compareWasCached ? ' (cached)' : ''}',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Colors.grey[600],
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),

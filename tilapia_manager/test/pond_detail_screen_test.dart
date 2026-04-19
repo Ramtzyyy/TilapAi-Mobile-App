@@ -30,6 +30,7 @@ void main() {
 
       await tester.pumpAndSettle();
 
+      await tester.ensureVisible(find.text('Record Harvest').first);
       await tester.tap(find.text('Record Harvest').first);
       await tester.pumpAndSettle();
 
@@ -105,8 +106,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Demo Pond'), findsOneWidget);
+      await tester.ensureVisible(find.text('7 fish'));
       expect(find.text('7 fish'), findsOneWidget);
 
+      await tester.ensureVisible(find.byTooltip('Delete harvest'));
       await tester.tap(find.byTooltip('Delete harvest'));
       await tester.pumpAndSettle();
 

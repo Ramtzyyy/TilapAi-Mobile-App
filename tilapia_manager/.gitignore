@@ -65,3 +65,15 @@ app.*.map.json
 # Keep required app assets tracked
 !assets/logo.png
 !assets/logo_1.png
+
+# Server
+server/node_modules/
+server/.env
+
+# Functions
+functions/node_modules/
+functions/.env
+
+# Sensitive config files
+*.env
+.env*
