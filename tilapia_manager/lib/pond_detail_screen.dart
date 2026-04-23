@@ -294,13 +294,19 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
           harvest: harvestRecord,
         );
 
-        // Update pond fish count
-        final currentCount = _pondData?.fishCount ?? 0;
-        final newCount = (currentCount - fishCount).clamp(0, double.infinity).toInt();
+        // Business rule: after a harvest event, pond fish count is reset.
+        const newCount = 0;
         await _pondRepository.updateFishCount(
           uid: uid,
           pondId: widget.pondId,
           fishCount: newCount,
+        );
+
+        await _pondRepository.updatePondDate(
+          uid: uid,
+          pondId: widget.pondId,
+          field: 'harvestDate',
+          date: selectedDate,
         );
 
         await _loadPondData();
@@ -308,7 +314,7 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: const Text('Harvest recorded successfully!'),
+              content: const Text('Harvest recorded. Fish count reset to 0. Register new tilapia by updating fish count.'),
               backgroundColor: const Color(0xFF4CAF50),
               behavior: SnackBarBehavior.floating,
               shape: RoundedRectangleBorder(
@@ -609,10 +615,6 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
     final stockedStr = sDate != null
         ? '${sDate.month}/${sDate.day}/${sDate.year}'
         : 'Not set';
-    final hDate = _pondData?.harvestDate;
-    final harvestStr = hDate != null
-        ? '${hDate.month}/${hDate.day}/${hDate.year}'
-        : 'Not set';
 
     return Scaffold(
       backgroundColor: const Color(0xFFF5F7FA),
@@ -689,33 +691,6 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
                           Expanded(
                             child: Text(
                               'Stocked: $stockedStr',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 14,
-                              ),
-                            ),
-                          ),
-                          const Icon(Icons.edit, color: Colors.white70, size: 16),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  GestureDetector(
-                    onTap: () => _editDate('harvestDate', 'Harvest Date', hDate),
-                    child: Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.2),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.agriculture, color: Colors.white, size: 20),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Text(
-                              'Harvest: $harvestStr',
                               style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 14,

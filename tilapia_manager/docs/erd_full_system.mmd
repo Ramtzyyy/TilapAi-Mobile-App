@@ -1,0 +1,132 @@
+erDiagram
+    AUTH_USER ||--|| USER_PROFILE : has
+    USER_PROFILE ||--o{ POND : owns
+    POND ||--o{ SCAN : records
+    POND ||--o{ HARVEST : has
+    POND ||--o{ FEED_HISTORY : logs
+    AUTH_USER ||--o{ FEED_HISTORY : creates
+
+    AUTH_USER ||--o{ AI_RATE_LIMIT : throttled_by
+    AUTH_USER ||--o{ AI_INSIGHTS_CACHE : receives_cached
+    CONFIG_GROQ ||--o{ AI_INSIGHTS_CACHE : powers_ai
+
+    USER_PROFILE ||--o{ PENDING_SCAN_JOB : queues_locally
+    POND ||--o{ PENDING_SCAN_JOB : target_pond
+
+    AUTH_USER {
+      string uid PK
+      string email
+      string displayName
+      datetime createdAt
+    }
+
+    USER_PROFILE {
+      string uid PK
+      string farmName
+      string location
+      datetime updatedAt
+    }
+
+    POND {
+      string pondId PK
+      string uid FK
+      string name
+      int fishCount
+      datetime stockedDate
+      datetime harvestDate
+      datetime createdAt
+      map latestScan
+    }
+
+    SCAN {
+      string scanId PK
+      string pondId FK
+      string uid FK
+      float size
+      float representativeSizeCm
+      string sizeRangeCm
+      string weightRangeG
+      string sizeMode
+      float confidence
+      string stage
+      int stageNumber
+      string feedType
+      string feedAmount
+      string feedFrequency
+      string nextStage
+      int daysToNextStage
+      string imageUrl
+      string pondName
+      string scanType
+      int framesAnalyzed
+      datetime scannedAt
+    }
+
+    HARVEST {
+      string harvestId PK
+      string pondId FK
+      string uid FK
+      int fishHarvested
+      float averageWeight
+      float totalWeight
+      datetime harvestDate
+      string notes
+      datetime createdAt
+    }
+
+    FEED_HISTORY {
+      string feedHistoryId PK
+      string uid FK
+      string pondId FK
+      string pondName
+      datetime date
+      float fryMash
+      float booster
+      float starter
+      float grower
+      float finisher
+      float fryMashPrice
+      float boosterPrice
+      float starterPrice
+      float growerPrice
+      float finisherPrice
+      float total
+    }
+
+    CONFIG_GROQ {
+      string docId PK
+      string api_key
+    }
+
+    AI_INSIGHTS_CACHE {
+      string cacheId PK
+      string uid FK
+      string kind
+      string text
+      datetime createdAt
+      datetime expiresAt
+    }
+
+    AI_RATE_LIMIT {
+      string rateLimitId PK
+      string uid FK
+      string kind
+      int bucket
+      int count
+      datetime updatedAt
+      datetime expiresAt
+    }
+
+    PENDING_SCAN_JOB {
+      string jobId PK
+      string uid FK
+      string pondId FK
+      string pondName
+      string scanType
+      int queuedAtEpochMs
+      int retryCount
+      string lastError
+      int lastTriedAtEpochMs
+      map scanData
+      map latestScanData
+    }

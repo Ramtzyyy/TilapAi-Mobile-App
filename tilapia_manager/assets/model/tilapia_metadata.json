@@ -1,11 +1,15 @@
 {
   "model_name": "tilapia",
   "model_file": "tilapia.tflite",
-  "model_version": "bootstrap-legacy",
-  "training_date_utc": "unknown",
+  "model_version": "20260422T171715Z",
+  "training_date_utc": "2026-04-22T17:17:15.476514+00:00",
   "dataset": {
     "path": "dataset",
-    "validation_split": 0.1,
+    "holdout_split": 0.2,
+    "validation_fraction_of_holdout": 0.5,
+    "approx_train_fraction": 0.8,
+    "approx_validation_fraction": 0.1,
+    "approx_test_fraction": 0.1,
     "seed": 42,
     "class_names": [
       "Booster",
@@ -29,6 +33,25 @@
     ],
     "num_channels": 3
   },
+  "training": {
+    "batch_size": 32,
+    "epochs": 30,
+    "fine_tune_epochs": 20,
+    "base_model": "EfficientNetB0",
+    "class_weights": {
+      "Booster": 1.3100558659217878,
+      "Finisher": 1.404191616766467,
+      "Fry": 1.0492170022371365,
+      "Grower": 0.8375,
+      "Starter": 0.7260061919504643
+    }
+  },
+  "evaluation": {
+    "validation_accuracy": 0.9781249761581421,
+    "validation_loss": 0.08045400679111481,
+    "test_accuracy": 0.9624060392379761,
+    "test_loss": 0.10378269851207733
+  },
   "runtime_contract": {
     "classifier_scope": "tilapia_stage_5_class",
     "confidence_threshold_percent": 60.0,
@@ -49,7 +72,7 @@
       ]
     },
     "notes": [
-      "Bootstrap metadata for existing model. Re-run training script to generate full metrics metadata.",
+      "Model predicts stage class, not direct fish length regression.",
       "No explicit non-tilapia class in this version."
     ]
   }

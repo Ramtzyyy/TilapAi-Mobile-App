@@ -1,0 +1,79 @@
+{
+  "model_name": "tilapia",
+  "model_file": "tilapia.tflite",
+  "model_version": "20260422T171715Z",
+  "training_date_utc": "2026-04-22T17:17:15.476514+00:00",
+  "dataset": {
+    "path": "dataset",
+    "holdout_split": 0.2,
+    "validation_fraction_of_holdout": 0.5,
+    "approx_train_fraction": 0.8,
+    "approx_validation_fraction": 0.1,
+    "approx_test_fraction": 0.1,
+    "seed": 42,
+    "class_names": [
+      "Booster",
+      "Finisher",
+      "Fry",
+      "Grower",
+      "Starter"
+    ],
+    "class_index_map": {
+      "Booster": 0,
+      "Finisher": 1,
+      "Fry": 2,
+      "Grower": 3,
+      "Starter": 4
+    }
+  },
+  "input": {
+    "image_size": [
+      224,
+      224
+    ],
+    "num_channels": 3
+  },
+  "training": {
+    "batch_size": 32,
+    "epochs": 30,
+    "fine_tune_epochs": 20,
+    "base_model": "EfficientNetB0",
+    "class_weights": {
+      "Booster": 1.3100558659217878,
+      "Finisher": 1.404191616766467,
+      "Fry": 1.0492170022371365,
+      "Grower": 0.8375,
+      "Starter": 0.7260061919504643
+    }
+  },
+  "evaluation": {
+    "validation_accuracy": 0.9781249761581421,
+    "validation_loss": 0.08045400679111481,
+    "test_accuracy": 0.9624060392379761,
+    "test_loss": 0.10378269851207733
+  },
+  "runtime_contract": {
+    "classifier_scope": "tilapia_stage_5_class",
+    "confidence_threshold_percent": 60.0,
+    "expected_preprocessing": {
+      "fix_exif_orientation": true,
+      "center_crop_square": true,
+      "resize": [
+        224,
+        224
+      ],
+      "pixel_scale": "raw_0_255",
+      "efficientnet_preprocess_baked_in_model": true,
+      "rotation_search_degrees": [
+        0,
+        90,
+        180,
+        270
+      ]
+    },
+    "notes": [
+      "Model predicts stage class, not direct fish length regression.",
+      "No explicit non-tilapia class in this version."
+    ]
+  }
+}

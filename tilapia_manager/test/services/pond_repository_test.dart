@@ -40,6 +40,7 @@ void main() {
         uid: uid,
         name: 'New Pond',
         fishCount: 33,
+        pondAreaSqm: 50,
         stockedDate: DateTime(2026, 4, 1),
       );
 

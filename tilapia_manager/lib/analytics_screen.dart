@@ -237,9 +237,11 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     final pondCount = _pondModels.length;
     final totalFishCount =
         _pondModels.fold<int>(0, (sum, pond) => sum + pond.fishCount);
+    int scansCompleted = 0;
 
     final recentScans = <Map<String, dynamic>>[];
     final pondsNotRecentlyScanned = <String>[];
+    final nearHarvestPonds = <Map<String, dynamic>>[];
 
     for (final pond in _pondModels) {
       final scan = pond.latestScan;
@@ -247,6 +249,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         pondsNotRecentlyScanned.add(pond.name);
         continue;
       }
+
+      scansCompleted += 1;
 
       final daysSinceScan = now.difference(scan.scannedAt!).inDays;
       if (daysSinceScan >= 10) {
@@ -259,6 +263,15 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         'confidence': scan.confidence,
         'daysSinceScan': daysSinceScan,
       });
+
+      if (scan.stage.toLowerCase() == 'finisher' || scan.stageNumber >= 5) {
+        nearHarvestPonds.add({
+          'pondName': pond.name,
+          'stage': scan.stage,
+          'confidence': scan.confidence,
+          'daysSinceScan': daysSinceScan,
+        });
+      }
     }
 
     recentScans.sort((a, b) {
@@ -311,10 +324,13 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     return {
       'pondCount': pondCount,
       'totalFishCount': totalFishCount,
+      'scansCompleted': scansCompleted,
       'recentScans': recentScans.take(8).toList(growable: false),
       'highestFeedCosts': highestFeedCosts,
       'pondsNotRecentlyScanned':
           pondsNotRecentlyScanned.take(10).toList(growable: false),
+      'nearHarvestPonds': nearHarvestPonds.take(10).toList(growable: false),
+      'nearHarvestCount': nearHarvestPonds.length,
     };
   }
 

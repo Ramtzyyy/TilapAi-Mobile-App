@@ -117,8 +117,10 @@ class AiAssistantService {
       systemPrompt:
           'You are an aquaculture assistant for tilapia farms. '
           'Only use the data provided. Do not invent missing facts. '
-          'Generate a weekly farm summary with key concerns and '
-          'top 3 next actions. Keep it practical and short.',
+          'Generate a weekly farm summary that includes: scans completed, '
+          'pond progress, highest feed cost, ponds with missing updates, '
+          'and near-harvest ponds. End with top 3 next actions. '
+          'Keep it practical and short.',
       payload: metrics,
       area: 'ai.weekly-summary',
     );

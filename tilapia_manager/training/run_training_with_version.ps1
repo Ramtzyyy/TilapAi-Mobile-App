@@ -4,20 +4,35 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
-    throw "Python is not available in PATH. Activate your training venv first."
-}
-
 $scriptRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 Push-Location $scriptRoot
 
 try {
+    # Prefer local training venv interpreter; otherwise fall back to python/py.
+    $venvPython = Join-Path $scriptRoot ".venv-train\Scripts\python.exe"
+    if (Test-Path $venvPython) {
+        $pythonExe = $venvPython
+        $pythonBaseArgs = @()
+    }
+    elseif (Get-Command python -ErrorAction SilentlyContinue) {
+        $pythonExe = "python"
+        $pythonBaseArgs = @()
+    }
+    elseif (Get-Command py -ErrorAction SilentlyContinue) {
+        $pythonExe = "py"
+        $pythonBaseArgs = @("-3")
+    }
+    else {
+        throw "Python is not available in PATH (python/py), and local venv python was not found."
+    }
+
     if ([string]::IsNullOrWhiteSpace($VersionTag)) {
         $VersionTag = (Get-Date).ToUniversalTime().ToString("yyyyMMdd-HHmmss")
     }
 
     Write-Host "Running training pipeline..."
-    python train_model.py
+    Write-Host "Using Python command: $pythonExe $($pythonBaseArgs -join ' ')"
+    & $pythonExe @pythonBaseArgs train_model.py
     if ($LASTEXITCODE -ne 0) {
         throw "Training failed with exit code $LASTEXITCODE"
     }

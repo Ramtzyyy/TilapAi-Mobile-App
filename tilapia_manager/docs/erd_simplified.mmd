@@ -1,0 +1,54 @@
+erDiagram
+    USER ||--o{ POND : owns
+    POND ||--o{ SCAN : has
+    POND ||--o{ HARVEST : has
+    POND ||--o{ FEED_HISTORY : incurs
+
+    USER {
+      string uid PK
+      string farmName
+      string location
+    }
+
+    POND {
+      string pondId PK
+      string uid FK
+      string name
+      int fishCount
+      datetime stockedDate
+      datetime harvestDate
+      string latestStage
+      float latestConfidence
+    }
+
+    SCAN {
+      string scanId PK
+      string pondId FK
+      datetime scannedAt
+      string stage
+      int stageNumber
+      float confidence
+      float representativeSizeCm
+      string feedType
+      string nextStage
+      int daysToNextStage
+    }
+
+    HARVEST {
+      string harvestId PK
+      string pondId FK
+      datetime harvestDate
+      int fishHarvested
+      float averageWeight
+      float totalWeight
+      string notes
+    }
+
+    FEED_HISTORY {
+      string feedHistoryId PK
+      string pondId FK
+      string uid FK
+      datetime date
+      float total
+      string pondName
+    }

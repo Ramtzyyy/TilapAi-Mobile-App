@@ -6,11 +6,23 @@ $ErrorActionPreference = "Stop"
 
 Write-Host "Setting up training environment in '$VenvDir'..."
 
-if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
-    throw "Python is not available in PATH. Install Python 3.10+ first."
+$pythonCmd = Get-Command python -ErrorAction SilentlyContinue
+$pyLauncher = Get-Command py -ErrorAction SilentlyContinue
+
+if ($pythonCmd) {
+    $pythonExe = "python"
+    $pythonBaseArgs = @()
+}
+elseif ($pyLauncher) {
+    $pythonExe = "py"
+    $pythonBaseArgs = @("-3")
+}
+else {
+    throw "Python is not available in PATH (python/py). Install Python 3.10+ first."
 }
 
-python -m venv $VenvDir
+Write-Host "Using Python command: $pythonExe $($pythonBaseArgs -join ' ')"
+& $pythonExe @pythonBaseArgs -m venv $VenvDir
 
 $activateScript = Join-Path $VenvDir "Scripts\Activate.ps1"
 if (-not (Test-Path $activateScript)) {

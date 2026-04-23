@@ -13,9 +13,27 @@ class PondManagementScreen extends StatefulWidget {
 }
 
 class _PondManagementScreenState extends State<PondManagementScreen> {
+  static const int _minFishPerSqm = 3;
+  static const int _maxFishPerSqm = 5;
+
   final PondRepository _pondRepository = PondRepository();
   List<Pond> _ponds = [];
   bool _isLoading = true;
+
+  int _recommendedMinFish(double areaSqm) => (areaSqm * _minFishPerSqm).round();
+  int _recommendedMaxFish(double areaSqm) => (areaSqm * _maxFishPerSqm).round();
+
+  bool _isNearHarvest(Pond pond) {
+    final scan = pond.latestScan;
+    if (scan == null) return false;
+    final stage = scan.stage.toLowerCase();
+    return scan.stageNumber >= 4 || stage == 'grower' || stage == 'finisher';
+  }
+
+  double? _parseArea(String raw) {
+    final normalized = raw.trim().replaceAll(',', '.');
+    return double.tryParse(normalized);
+  }
 
   @override
   void initState() {
@@ -44,8 +62,10 @@ class _PondManagementScreenState extends State<PondManagementScreen> {
 
   Future<void> _showAddPondDialog() async {
     final nameController = TextEditingController();
+    final areaController = TextEditingController();
     final fishCountController = TextEditingController();
     DateTime selectedDate = DateTime.now();
+    double? areaSqm;
 
     final result = await showDialog<bool>(
       context: context,
@@ -97,6 +117,58 @@ class _PondManagementScreenState extends State<PondManagementScreen> {
                     ),
                   ),
                 ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: areaController,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  inputFormatters: [
+                    FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
+                  ],
+                  onChanged: (value) {
+                    setDialogState(() {
+                      areaSqm = _parseArea(value);
+                      if (areaSqm != null && areaSqm! > 0 && fishCountController.text.trim().isEmpty) {
+                        final suggested = ((_recommendedMinFish(areaSqm!) + _recommendedMaxFish(areaSqm!)) / 2).round();
+                        fishCountController.text = suggested.toString();
+                      }
+                    });
+                  },
+                  decoration: InputDecoration(
+                    labelText: 'Pond Area (sqm)',
+                    hintText: 'e.g., 50',
+                    prefixIcon: const Icon(Icons.square_foot),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(
+                        color: Color(0xFF0066CC),
+                        width: 2,
+                      ),
+                    ),
+                  ),
+                ),
+                if (areaSqm != null && areaSqm! > 0) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE8F5E9),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFC8E6C9)),
+                    ),
+                    child: Text(
+                      'Recommended stocking: ${_recommendedMinFish(areaSqm!)}-${_recommendedMaxFish(areaSqm!)} tilapia for ${areaSqm!.toStringAsFixed(1)} sqm',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF1B5E20),
+                      ),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 16),
                 TextField(
                   controller: fishCountController,
@@ -158,6 +230,13 @@ class _PondManagementScreenState extends State<PondManagementScreen> {
                   );
                   return;
                 }
+                final parsedArea = _parseArea(areaController.text);
+                if (parsedArea == null || parsedArea <= 0) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Please enter a valid pond area in sqm')),
+                  );
+                  return;
+                }
                 Navigator.pop(context, true);
               },
               style: ElevatedButton.styleFrom(
@@ -177,13 +256,14 @@ class _PondManagementScreenState extends State<PondManagementScreen> {
     if (result == true) {
       await _addPond(
         nameController.text.trim(),
+        _parseArea(areaController.text) ?? 0,
         int.tryParse(fishCountController.text) ?? 0,
         selectedDate,
       );
     }
   }
 
-  Future<void> _addPond(String name, int fishCount, DateTime stockedDate) async {
+  Future<void> _addPond(String name, double pondAreaSqm, int fishCount, DateTime stockedDate) async {
     try {
       final uid = FirebaseAuth.instance.currentUser?.uid;
       if (uid == null) return;
@@ -192,6 +272,7 @@ class _PondManagementScreenState extends State<PondManagementScreen> {
         uid: uid,
         name: name,
         fishCount: fishCount,
+        pondAreaSqm: pondAreaSqm,
         stockedDate: stockedDate,
       );
 
@@ -363,10 +444,12 @@ class _PondManagementScreenState extends State<PondManagementScreen> {
     final stockedStr = sDate != null
         ? '${sDate.month}/${sDate.day}/${sDate.year}'
         : 'Not set';
-    final hDate = pond.harvestDate;
-    final harvestStr = hDate != null
-        ? '${hDate.month}/${hDate.day}/${hDate.year}'
-        : 'Not set';
+    final area = pond.pondAreaSqm;
+    final areaLabel = area != null ? '${area.toStringAsFixed(1)} sqm' : 'Not set';
+    final capacityLabel = area != null
+      ? '${_recommendedMinFish(area)}-${_recommendedMaxFish(area)} fish'
+      : 'N/A';
+    final nearHarvest = _isNearHarvest(pond);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -416,6 +499,13 @@ class _PondManagementScreenState extends State<PondManagementScreen> {
               ),
             ),
             Text(
+              'Area: $areaLabel | Capacity: $capacityLabel',
+              style: TextStyle(
+                fontSize: 12,
+                color: Colors.grey[500],
+              ),
+            ),
+            Text(
               'Stocked: $stockedStr',
               style: TextStyle(
                 fontSize: 12,
@@ -423,10 +513,13 @@ class _PondManagementScreenState extends State<PondManagementScreen> {
               ),
             ),
             Text(
-              'Harvest: $harvestStr',
+              nearHarvest
+                  ? 'Harvest status: Near harvest (based on latest stage)'
+                  : 'Harvest status: Not near harvest yet',
               style: TextStyle(
                 fontSize: 12,
-                color: Colors.grey[500],
+                color: nearHarvest ? const Color(0xFF2E7D32) : Colors.grey[500],
+                fontWeight: nearHarvest ? FontWeight.w600 : FontWeight.normal,
               ),
             ),
           ],

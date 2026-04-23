@@ -250,15 +250,11 @@ class _VideoPreviewScreenState extends State<VideoPreviewScreen> {
 
   String _buildFeedingAdvice() {
     final feedType = (_analysisResults['feedType'] ?? '').toString().trim();
-    final amount = (_analysisResults['feedAmount'] ?? '').toString().trim();
     final frequency = (_analysisResults['feedFrequency'] ?? '').toString().trim();
 
     final List<String> segments = [];
     if (feedType.isNotEmpty) {
       segments.add(feedType);
-    }
-    if (amount.isNotEmpty) {
-      segments.add(amount);
     }
     if (frequency.isNotEmpty) {
       segments.add(frequency);
@@ -280,6 +276,55 @@ class _VideoPreviewScreenState extends State<VideoPreviewScreen> {
       return 'Prepare for the next stage: $nextStage.';
     }
     return 'Continue monitoring growth and repeat scan later this week.';
+  }
+
+  String _buildModelBasedExplanation({bool aiUnavailable = false}) {
+    final stage = (_analysisResults['stage'] ?? 'Unknown').toString().trim();
+    final confidence = (_analysisResults['confidence'] as num?)?.toDouble() ?? 0;
+    final feedType = (_analysisResults['feedType'] ?? '').toString().trim();
+    final frequency = (_analysisResults['feedFrequency'] ?? '').toString().trim();
+    final sizeRange = (_analysisResults['sizeRangeCm'] ?? '').toString().trim();
+    final weightRange = (_analysisResults['weightRangeG'] ?? '').toString().trim();
+    final nextStage = (_analysisResults['nextStage'] ?? '').toString().trim();
+    final daysToNext = (_analysisResults['daysToNextStage'] as num?)?.toInt();
+    final recs = (_analysisResults['recommendations'] as List?)
+            ?.whereType<String>()
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty)
+            .toList() ??
+        const <String>[];
+
+    final lines = <String>[];
+    if (aiUnavailable) {
+      lines.add('AI service is currently unavailable. Showing model-based guidance.');
+      lines.add('');
+    }
+
+    lines.add('Here are key points from your scan result:');
+    lines.add('- Predicted stage: $stage (${confidence.toStringAsFixed(1)}% confidence).');
+    if (sizeRange.isNotEmpty || weightRange.isNotEmpty) {
+      lines.add(
+        '- Estimated range: ${sizeRange.isEmpty ? 'N/A' : sizeRange} and ${weightRange.isEmpty ? 'N/A' : weightRange}.',
+      );
+    }
+    if (feedType.isNotEmpty || frequency.isNotEmpty) {
+      lines.add(
+        '- Feed recommendation: ${feedType.isEmpty ? 'N/A' : feedType}; frequency ${frequency.isEmpty ? 'N/A' : frequency}.',
+      );
+    }
+    if (nextStage.isNotEmpty && daysToNext != null && daysToNext > 0) {
+      lines.add('- Transition target: move to $nextStage in about $daysToNext days if growth stays consistent.');
+    }
+    if (confidence < 70) {
+      lines.add('- Confidence is moderate; run another scan with better lighting and a clearer fish view to confirm.');
+    }
+    if (recs.isNotEmpty) {
+      for (final rec in recs.take(2)) {
+        lines.add('- $rec');
+      }
+    }
+
+    return lines.join('\n');
   }
 
   Future<void> _generateAiExplanation() async {
@@ -305,9 +350,14 @@ class _VideoPreviewScreenState extends State<VideoPreviewScreen> {
         return;
       }
 
+      final generatedText = result.text.trim();
+      final modelSummary = _buildModelBasedExplanation();
       setState(() {
-        _aiExplanationText = result.text;
+        _aiExplanationText = generatedText.isEmpty
+            ? modelSummary
+            : '$generatedText\n\n$modelSummary';
         _aiExplanationWasCached = result.cached;
+        _aiExplanationError = null;
       });
     } catch (_) {
       if (!mounted) {
@@ -315,7 +365,8 @@ class _VideoPreviewScreenState extends State<VideoPreviewScreen> {
       }
 
       setState(() {
-        _aiExplanationError = 'AI explanation unavailable right now.';
+        _aiExplanationText = _buildModelBasedExplanation(aiUnavailable: true);
+        _aiExplanationError = null;
       });
     } finally {
       if (mounted) {
@@ -998,13 +1049,6 @@ class _VideoPreviewScreenState extends State<VideoPreviewScreen> {
             title: 'Feed Type',
             value: _analysisResults['feedType'],
             color: const Color(0xFFFF6B35),
-          ),
-          const SizedBox(height: 12),
-          _buildRecommendationCard(
-            icon: Icons.scale,
-            title: 'Amount',
-            value: _analysisResults['feedAmount'],
-            color: const Color(0xFF9C27B0),
           ),
           const SizedBox(height: 12),
           _buildRecommendationCard(

@@ -5,6 +5,7 @@ class Pond {
   final String? id;
   final String name;
   final int fishCount;
+  final double? pondAreaSqm;
   final DateTime? stockedDate;
   final DateTime? harvestDate;
   final DateTime? createdAt;
@@ -14,6 +15,7 @@ class Pond {
     this.id,
     required this.name,
     required this.fishCount,
+    this.pondAreaSqm,
     this.stockedDate,
     this.harvestDate,
     this.createdAt,
@@ -26,6 +28,7 @@ class Pond {
       id: id,
       name: (map['name'] as String?) ?? 'Unnamed Pond',
       fishCount: _asInt(map['fishCount']) ?? 0,
+      pondAreaSqm: _asDouble(map['pondAreaSqm']),
       stockedDate: _asDateTime(map['stockedDate']),
       harvestDate: _asDateTime(map['harvestDate']),
       createdAt: _asDateTime(map['createdAt']),
@@ -40,6 +43,7 @@ class Pond {
       if (includeId) 'id': id,
       'name': name,
       'fishCount': fishCount,
+      'pondAreaSqm': pondAreaSqm,
       'stockedDate': stockedDate,
       'harvestDate': harvestDate,
       'createdAt': createdAt,
@@ -56,6 +60,16 @@ class Pond {
     }
     if (value is String) {
       return int.tryParse(value);
+    }
+    return null;
+  }
+
+  static double? _asDouble(dynamic value) {
+    if (value is num) {
+      return value.toDouble();
+    }
+    if (value is String) {
+      return double.tryParse(value);
     }
     return null;
   }
