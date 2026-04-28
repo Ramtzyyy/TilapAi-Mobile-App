@@ -6,15 +6,12 @@ class PondDetailData {
   final Pond? pond;
   final List<HarvestRecord> harvestHistory;
 
-  const PondDetailData({
-    required this.pond,
-    required this.harvestHistory,
-  });
+  const PondDetailData({required this.pond, required this.harvestHistory});
 }
 
 class PondRepository {
   PondRepository({FirebaseFirestore? firestore})
-      : _firestore = firestore ?? FirebaseFirestore.instance;
+    : _firestore = firestore ?? FirebaseFirestore.instance;
 
   final FirebaseFirestore _firestore;
 
@@ -23,7 +20,9 @@ class PondRepository {
   }
 
   Future<List<Pond>> fetchPonds({required String uid}) async {
-    final snapshot = await _ponds(uid).orderBy('createdAt', descending: false).get();
+    final snapshot = await _ponds(
+      uid,
+    ).orderBy('createdAt', descending: false).get();
     return snapshot.docs
         .map((doc) => Pond.fromMap(doc.data(), id: doc.id))
         .toList();
@@ -45,10 +44,7 @@ class PondRepository {
     });
   }
 
-  Future<void> deletePond({
-    required String uid,
-    required String pondId,
-  }) {
+  Future<void> deletePond({required String uid, required String pondId}) {
     return _ponds(uid).doc(pondId).delete();
   }
 
@@ -71,10 +67,7 @@ class PondRepository {
         .map((doc) => HarvestRecord.fromMap(doc.data(), id: doc.id))
         .toList();
 
-    return PondDetailData(
-      pond: pond,
-      harvestHistory: harvestHistory,
-    );
+    return PondDetailData(pond: pond, harvestHistory: harvestHistory);
   }
 
   Future<void> updateFishCount({
@@ -85,15 +78,21 @@ class PondRepository {
     return _ponds(uid).doc(pondId).update({'fishCount': fishCount});
   }
 
+  Future<void> updatePondArea({
+    required String uid,
+    required String pondId,
+    required double pondAreaSqm,
+  }) {
+    return _ponds(uid).doc(pondId).update({'pondAreaSqm': pondAreaSqm});
+  }
+
   Future<void> updatePondDate({
     required String uid,
     required String pondId,
     required String field,
     required DateTime date,
   }) {
-    return _ponds(uid).doc(pondId).update({
-      field: Timestamp.fromDate(date),
-    });
+    return _ponds(uid).doc(pondId).update({field: Timestamp.fromDate(date)});
   }
 
   Future<void> addHarvest({
@@ -115,6 +114,8 @@ class PondRepository {
     required String pondId,
     required String harvestId,
   }) {
-    return _ponds(uid).doc(pondId).collection('harvests').doc(harvestId).delete();
+    return _ponds(
+      uid,
+    ).doc(pondId).collection('harvests').doc(harvestId).delete();
   }
 }

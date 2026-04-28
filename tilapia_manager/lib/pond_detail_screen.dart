@@ -24,6 +24,9 @@ class PondDetailScreen extends StatefulWidget {
 }
 
 class _PondDetailScreenState extends State<PondDetailScreen> {
+  static const int _minFishPerSqm = 3;
+  static const int _maxFishPerSqm = 5;
+
   late final PondRepository _pondRepository;
   AiAssistantService? _aiAssistantService;
   Pond? _pondData;
@@ -35,6 +38,9 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
   String? _compareError;
   DateTime? _compareUpdatedAt;
   bool _compareWasCached = false;
+
+  int _recommendedMinFish(double areaSqm) => (areaSqm * _minFishPerSqm).round();
+  int _recommendedMaxFish(double areaSqm) => (areaSqm * _maxFishPerSqm).round();
 
   @override
   void initState() {
@@ -82,9 +88,7 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
           inputFormatters: [FilteringTextInputFormatter.digitsOnly],
           decoration: InputDecoration(
             labelText: 'Number of Fish',
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
           ),
           autofocus: true,
         ),
@@ -174,6 +178,90 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
     }
   }
 
+  Future<void> _editPondArea() async {
+    final currentArea = _pondData?.pondAreaSqm;
+    final controller = TextEditingController(
+      text: currentArea != null ? currentArea.toStringAsFixed(1) : '',
+    );
+
+    final result = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text('Update Pond Area'),
+        content: TextField(
+          controller: controller,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          inputFormatters: [
+            FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
+          ],
+          decoration: InputDecoration(
+            labelText: 'Area (sqm)',
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+          autofocus: true,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, controller.text),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF0066CC),
+            ),
+            child: const Text('Update'),
+          ),
+        ],
+      ),
+    );
+
+    if (result == null || result.trim().isEmpty) return;
+
+    final normalized = result.trim().replaceAll(',', '.');
+    final area = double.tryParse(normalized);
+    if (area == null || area <= 0) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Please enter a valid area greater than 0.'),
+            backgroundColor: Colors.red,
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          ),
+        );
+      }
+      return;
+    }
+
+    try {
+      final uid = widget.testUserId ?? FirebaseAuth.instance.currentUser?.uid;
+      if (uid == null) return;
+
+      await _pondRepository.updatePondArea(
+        uid: uid,
+        pondId: widget.pondId,
+        pondAreaSqm: area,
+      );
+
+      await _loadPondData();
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Pond area updated!'),
+            backgroundColor: const Color(0xFF4CAF50),
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          ),
+        );
+      }
+    } catch (e) {
+      debugPrint('Failed to update pond area: $e');
+    }
+  }
+
   Future<void> _addHarvest() async {
     final fishCountController = TextEditingController();
     final avgWeightController = TextEditingController();
@@ -184,7 +272,9 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
           title: const Text('Record Harvest'),
           content: SingleChildScrollView(
             child: Column(
@@ -205,9 +295,13 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
                 const SizedBox(height: 16),
                 TextField(
                   controller: avgWeightController,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
                   inputFormatters: [
-                    FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
+                    FilteringTextInputFormatter.allow(
+                      RegExp(r'^\d*\.?\d{0,2}'),
+                    ),
                   ],
                   decoration: InputDecoration(
                     labelText: 'Average Weight (kg)',
@@ -314,7 +408,9 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: const Text('Harvest recorded. Fish count reset to 0. Register new tilapia by updating fish count.'),
+              content: const Text(
+                'Harvest recorded. Fish count reset to 0. Register new tilapia by updating fish count.',
+              ),
               backgroundColor: const Color(0xFF4CAF50),
               behavior: SnackBarBehavior.floating,
               shape: RoundedRectangleBorder(
@@ -342,7 +438,9 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
     }
 
     final ponds = await _pondRepository.fetchPonds(uid: uid);
-    final choices = ponds.where((pond) => pond.id != widget.pondId).toList(growable: false);
+    final choices = ponds
+        .where((pond) => pond.id != widget.pondId)
+        .toList(growable: false);
 
     if (choices.isEmpty) {
       if (mounted) {
@@ -383,10 +481,7 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
                 padding: EdgeInsets.all(16),
                 child: Text(
                   'Choose Pond to Compare',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                  ),
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                 ),
               ),
               Flexible(
@@ -397,7 +492,10 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
                     final pond = choices[index];
                     final latestStage = pond.latestScan?.stage ?? 'No scan yet';
                     return ListTile(
-                      leading: const Icon(Icons.water, color: Color(0xFF0066CC)),
+                      leading: const Icon(
+                        Icons.water,
+                        color: Color(0xFF0066CC),
+                      ),
                       title: Text(pond.name),
                       subtitle: Text('${pond.fishCount} fish • $latestStage'),
                       onTap: () => Navigator.pop(ctx, pond),
@@ -532,7 +630,9 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
       'fishCount': pond.fishCount,
       'latestStage': latest.stage,
       'daysSinceLastScan': daysSince,
-      'averageConfidence': avgConfidence > 0 ? avgConfidence : latest.confidence,
+      'averageConfidence': avgConfidence > 0
+          ? avgConfidence
+          : latest.confidence,
       'weeklyFeedCost': weeklyFeedCost,
     };
   }
@@ -615,6 +715,13 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
     final stockedStr = sDate != null
         ? '${sDate.month}/${sDate.day}/${sDate.year}'
         : 'Not set';
+    final area = _pondData?.pondAreaSqm;
+    final areaLabel = area != null
+        ? '${area.toStringAsFixed(1)} sqm'
+        : 'Not set';
+    final capacityLabel = area != null
+        ? '${_recommendedMinFish(area)}-${_recommendedMaxFish(area)} fish'
+        : 'N/A';
 
     return Scaffold(
       backgroundColor: const Color(0xFFF5F7FA),
@@ -622,7 +729,10 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
         backgroundColor: const Color(0xFF0066CC),
         foregroundColor: Colors.white,
         elevation: 0,
-        title: Text(pondName, style: const TextStyle(fontWeight: FontWeight.w600)),
+        title: Text(
+          pondName,
+          style: const TextStyle(fontWeight: FontWeight.w600),
+        ),
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(20),
@@ -650,10 +760,7 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
                         children: [
                           const Text(
                             'Current Fish Count',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 14,
-                            ),
+                            style: TextStyle(color: Colors.white, fontSize: 14),
                           ),
                           const SizedBox(height: 8),
                           Text(
@@ -677,7 +784,8 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
                   ),
                   const SizedBox(height: 16),
                   GestureDetector(
-                    onTap: () => _editDate('stockedDate', 'Stocked Date', sDate),
+                    onTap: () =>
+                        _editDate('stockedDate', 'Stocked Date', sDate),
                     child: Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
@@ -686,7 +794,11 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
                       ),
                       child: Row(
                         children: [
-                          const Icon(Icons.calendar_today, color: Colors.white, size: 20),
+                          const Icon(
+                            Icons.calendar_today,
+                            color: Colors.white,
+                            size: 20,
+                          ),
                           const SizedBox(width: 12),
                           Expanded(
                             child: Text(
@@ -697,7 +809,49 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
                               ),
                             ),
                           ),
-                          const Icon(Icons.edit, color: Colors.white70, size: 16),
+                          const Icon(
+                            Icons.edit,
+                            color: Colors.white70,
+                            size: 16,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  GestureDetector(
+                    onTap: _editPondArea,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.2),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.straighten,
+                            color: Colors.white,
+                            size: 16,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Area: $areaLabel | Capacity: $capacityLabel',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                          const Icon(
+                            Icons.edit,
+                            color: Colors.white70,
+                            size: 14,
+                          ),
                         ],
                       ),
                     ),
@@ -758,7 +912,11 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
                   ElevatedButton.icon(
                     onPressed: _isComparing ? null : _runPondComparison,
                     icon: const Icon(Icons.auto_awesome),
-                    label: Text(_isComparing ? 'Comparing...' : 'Compare With Another Pond'),
+                    label: Text(
+                      _isComparing
+                          ? 'Comparing...'
+                          : 'Compare With Another Pond',
+                    ),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFF0066CC),
                       foregroundColor: Colors.white,
@@ -788,10 +946,7 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
                     const SizedBox(height: 6),
                     Text(
                       'Updated: ${_formatCompareUpdatedAt(_compareUpdatedAt!)}${_compareWasCached ? ' (cached)' : ''}',
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: Colors.grey[600],
-                      ),
+                      style: TextStyle(fontSize: 11, color: Colors.grey[600]),
                     ),
                   ],
                 ],
@@ -878,7 +1033,9 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
       builder: (context) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: const Text('Delete Harvest'),
-        content: const Text('Are you sure you want to delete this harvest record?'),
+        content: const Text(
+          'Are you sure you want to delete this harvest record?',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -886,9 +1043,7 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
           ),
           ElevatedButton(
             onPressed: () => Navigator.pop(context, true),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.red,
-            ),
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
             child: const Text('Delete'),
           ),
         ],
@@ -995,10 +1150,7 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
                       const SizedBox(height: 2),
                       Text(
                         'Stocked: $stockedDateStr',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Colors.grey[600],
-                        ),
+                        style: TextStyle(fontSize: 12, color: Colors.grey[600]),
                       ),
                     ],
                   ),
@@ -1017,7 +1169,11 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
                   const SizedBox(width: 4),
                   IconButton(
                     onPressed: () => _deleteHarvest(harvest),
-                    icon: const Icon(Icons.delete_outline, color: Colors.red, size: 20),
+                    icon: const Icon(
+                      Icons.delete_outline,
+                      color: Colors.red,
+                      size: 20,
+                    ),
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(),
                     tooltip: 'Delete harvest',
@@ -1063,13 +1219,7 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            color: Colors.grey[600],
-          ),
-        ),
+        Text(label, style: TextStyle(fontSize: 12, color: Colors.grey[600])),
         const SizedBox(height: 4),
         Text(
           value,

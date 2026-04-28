@@ -1,4 +1,6 @@
 import 'dart:convert';
+
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:http/http.dart' as http;
 import 'package:tilapia_manager/services/app_logger.dart';
 
@@ -13,25 +15,31 @@ class AiAssistantResult {
 }
 
 class AiAssistantService {
-  static const String _apiKey = 'YOUR_GROQ_API_KEY'; // paste your new key
-  static const String _model = 'llama-3.3-70b-versatile';
-  static const String _baseUrl =
+  final FirebaseFunctions _functions = FirebaseFunctions.instance;
+  static const bool _preferCallable =
+    bool.fromEnvironment('AI_PREFER_CALLABLE', defaultValue: true);
+  static const bool _allowDirectFallback =
+    bool.fromEnvironment('AI_ALLOW_DIRECT_FALLBACK', defaultValue: true);
+  static const String _fallbackApiKey =
+      'YOUR_GROQ_API_KEY';
+  static const String _fallbackModel = 'llama-3.3-70b-versatile';
+  static const String _groqBaseUrl =
       'https://api.groq.com/openai/v1/chat/completions';
 
-  Future<AiAssistantResult> _callGroq({
+  Future<AiAssistantResult> _callViaGroqDirect({
     required String systemPrompt,
     required Map<String, dynamic> payload,
     required String area,
   }) async {
     try {
       final response = await http.post(
-        Uri.parse(_baseUrl),
+        Uri.parse(_groqBaseUrl),
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': 'Bearer $_apiKey',
+          'Authorization': 'Bearer $_fallbackApiKey',
         },
         body: jsonEncode({
-          'model': _model,
+          'model': _fallbackModel,
           'messages': [
             {'role': 'system', 'content': systemPrompt},
             {
@@ -44,22 +52,96 @@ class AiAssistantService {
         }),
       );
 
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        final text =
-            data['choices'][0]['message']['content'].toString().trim();
-        return AiAssistantResult(text: text, cached: false);
-      } else {
-        throw Exception('Groq error: ${response.statusCode}');
+      if (response.statusCode != 200) {
+        throw Exception('Groq fallback error: ${response.statusCode}');
       }
+
+      final data = jsonDecode(response.body);
+      final text = (data['choices']?[0]?['message']?['content'] as String?)
+              ?.trim() ??
+          '';
+      if (text.isEmpty) {
+        throw Exception('Groq fallback returned an empty response.');
+      }
+
+      return AiAssistantResult(text: text, cached: false);
     } catch (e, st) {
       AppLogger.error(
-        'Groq call failed',
+        'Groq fallback call failed',
         area: area,
         error: e,
         stackTrace: st,
       );
       rethrow;
+    }
+  }
+
+  Future<AiAssistantResult> _callAssistant({
+    required String operation,
+    required String callableName,
+    required String systemPrompt,
+    required Map<String, dynamic> payload,
+    required String area,
+  }) async {
+    if (!_preferCallable) {
+      if (!_allowDirectFallback) {
+        throw Exception('AI callable disabled and direct fallback disabled.');
+      }
+      return _callViaGroqDirect(
+        systemPrompt: systemPrompt,
+        payload: payload,
+        area: '$area.direct-mode',
+      );
+    }
+
+    try {
+      final callable = _functions.httpsCallable(callableName);
+      final response = await callable.call<Map<String, dynamic>>(payload);
+      final raw = response.data;
+
+      final text = (raw['text'] as String?)?.trim() ?? '';
+      final cached = raw['cached'] == true;
+      if (text.isEmpty) {
+        throw Exception('Assistant returned an empty response.');
+      }
+
+      AppLogger.info(
+        'AI operation served via callable',
+        area: area,
+        data: {
+          'operation': operation,
+          'callable': callableName,
+          'cached': cached,
+        },
+      );
+
+      return AiAssistantResult(text: text, cached: cached);
+    } catch (e, st) {
+      AppLogger.error(
+        'Assistant callable failed',
+        area: area,
+        error: e,
+        stackTrace: st,
+      );
+
+      if (!_allowDirectFallback) {
+        rethrow;
+      }
+
+      AppLogger.warning(
+        'AI operation switching to direct fallback',
+        area: area,
+        data: {
+          'operation': operation,
+          'callable': callableName,
+        },
+      );
+
+      return _callViaGroqDirect(
+        systemPrompt: systemPrompt,
+        payload: payload,
+        area: area,
+      );
     }
   }
 
@@ -70,7 +152,9 @@ class AiAssistantService {
     required String nextStep,
     String? pondName,
   }) async {
-    return _callGroq(
+    return _callAssistant(
+      operation: 'explain-scan',
+      callableName: 'explainScanAssistant',
       systemPrompt:
           'You are an aquaculture assistant for tilapia farms. '
           'Only use the data provided. Do not invent missing facts. '
@@ -88,32 +172,30 @@ class AiAssistantService {
   }
 
   Future<void> validateConfiguration() async {
-  final response = await http.post(
-    Uri.parse(_baseUrl),
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': 'Bearer $_apiKey',
-    },
-    body: jsonEncode({
-      'model': _model,
-      'messages': [
-        {
-          'role': 'user',
-          'content': 'ping',
-        },
-      ],
-      'max_tokens': 5,
-    }),
-  );
-
-  if (response.statusCode != 200) {
-    throw Exception('Groq configuration invalid: ${response.statusCode}');
+    await _callAssistant(
+      operation: 'health-check',
+      callableName: 'dashboardInsightAssistant',
+      systemPrompt:
+          'You are an aquaculture assistant for tilapia farms. '
+          'Only use the data provided. Do not invent missing facts. '
+          'Return exactly one short sentence suitable for a dashboard '
+          'AI Insight card.',
+      payload: const {
+        'pondCount': 1,
+        'totalFishCount': 1,
+        'pendingSync': 0,
+        'pondsNeedingAttention': [],
+        'topConcern': 'health-check',
+      },
+      area: 'ai.health-check',
+    );
   }
-}
 
   Future<AiAssistantResult> weeklySummary(
       Map<String, dynamic> metrics) async {
-    return _callGroq(
+    return _callAssistant(
+      operation: 'weekly-summary',
+      callableName: 'weeklyFarmSummaryAssistant',
       systemPrompt:
           'You are an aquaculture assistant for tilapia farms. '
           'Only use the data provided. Do not invent missing facts. '
@@ -130,7 +212,9 @@ class AiAssistantService {
     required Map<String, dynamic> pondA,
     required Map<String, dynamic> pondB,
   }) async {
-    return _callGroq(
+    return _callAssistant(
+      operation: 'pond-compare',
+      callableName: 'comparePondsAssistant',
       systemPrompt:
           'You are an aquaculture assistant for tilapia farms. '
           'Only use the data provided. Do not invent missing facts. '
@@ -143,7 +227,9 @@ class AiAssistantService {
 
   Future<AiAssistantResult> dashboardInsight(
       Map<String, dynamic> metrics) async {
-    return _callGroq(
+    return _callAssistant(
+      operation: 'dashboard-insight',
+      callableName: 'dashboardInsightAssistant',
       systemPrompt:
           'You are an aquaculture assistant for tilapia farms. '
           'Only use the data provided. Do not invent missing facts. '

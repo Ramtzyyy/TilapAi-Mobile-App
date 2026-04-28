@@ -40,6 +40,36 @@ The one-command workflow will also archive versioned artifacts in:
 - `assets/model/archive/tilapia_<tag>.tflite`
 - `assets/model/archive/tilapia_metadata_<tag>.json`
 
+## AI Cutover and Rollback (Safe Mode)
+
+The app is currently configured for safe migration:
+
+- Preferred path: Firebase Callable Functions
+- Automatic backup path: direct Groq call
+
+This means current behavior is resilient and should not break if callable
+functions are temporarily unavailable.
+
+### Keep Current Safe Behavior (default)
+
+No extra flags are needed.
+
+### Final Cutover (callable-only)
+
+Use these flags to enforce callable-only AI in a release build:
+
+`flutter build apk --dart-define=AI_PREFER_CALLABLE=true --dart-define=AI_ALLOW_DIRECT_FALLBACK=false`
+
+### Fast Rollback (re-enable backup path)
+
+If callable-only causes failures, rebuild with fallback enabled:
+
+`flutter build apk --dart-define=AI_PREFER_CALLABLE=true --dart-define=AI_ALLOW_DIRECT_FALLBACK=true`
+
+### Local Run Example with Explicit Flags
+
+`flutter run --dart-define=AI_PREFER_CALLABLE=true --dart-define=AI_ALLOW_DIRECT_FALLBACK=true`
+
 ## Getting Started
 
 This project is a starting point for a Flutter application.

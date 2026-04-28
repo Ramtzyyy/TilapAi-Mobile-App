@@ -25,7 +25,8 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   static const bool _showDiagnosticsUi =
-      kDebugMode && bool.fromEnvironment('ENABLE_DIAGNOSTICS_UI', defaultValue: false);
+      kDebugMode &&
+      bool.fromEnvironment('ENABLE_DIAGNOSTICS_UI', defaultValue: false);
   bool _runtimeDiagnosticsUiUnlocked = false;
 
   bool get _canShowDiagnosticsUi =>
@@ -69,17 +70,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
     return _thumbnailProviderCache.putIfAbsent(imageUrl, () {
       if (imageUrl.startsWith('/')) {
-        return ResizeImage(
-          FileImage(File(imageUrl)),
-          width: 144,
-          height: 144,
-        );
+        return ResizeImage(FileImage(File(imageUrl)), width: 144, height: 144);
       }
-      return ResizeImage(
-        NetworkImage(imageUrl),
-        width: 144,
-        height: 144,
-      );
+      return ResizeImage(NetworkImage(imageUrl), width: 144, height: 144);
     });
   }
 
@@ -213,7 +206,9 @@ class _HomeScreenState extends State<HomeScreen> {
       if (synced > 0 && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Synced $synced pending scan${synced > 1 ? 's' : ''}.'),
+            content: Text(
+              'Synced $synced pending scan${synced > 1 ? 's' : ''}.',
+            ),
             backgroundColor: const Color(0xFF4CAF50),
             behavior: SnackBarBehavior.floating,
             shape: RoundedRectangleBorder(
@@ -254,7 +249,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
     final now = DateTime.now();
     final pondCount = ponds.length;
-    final totalFishCount = ponds.fold<int>(0, (sum, pond) => sum + pond.fishCount);
+    final totalFishCount = ponds.fold<int>(
+      0,
+      (sum, pond) => sum + pond.fishCount,
+    );
 
     final recentScans = <Map<String, dynamic>>[];
     final pondsNotRecentlyScanned = <String>[];
@@ -298,11 +296,15 @@ class _HomeScreenState extends State<HomeScreen> {
       for (final doc in feedSnapshot.docs) {
         final data = doc.data();
         final entries = {
-          'Fry Mash': _toDouble(data['fryMash']) * _toDouble(data['fryMashPrice']),
-          'Booster': _toDouble(data['booster']) * _toDouble(data['boosterPrice']),
-          'Starter': _toDouble(data['starter']) * _toDouble(data['starterPrice']),
+          'Fry Mash':
+              _toDouble(data['fryMash']) * _toDouble(data['fryMashPrice']),
+          'Booster':
+              _toDouble(data['booster']) * _toDouble(data['boosterPrice']),
+          'Starter':
+              _toDouble(data['starter']) * _toDouble(data['starterPrice']),
           'Grower': _toDouble(data['grower']) * _toDouble(data['growerPrice']),
-          'Finisher': _toDouble(data['finisher']) * _toDouble(data['finisherPrice']),
+          'Finisher':
+              _toDouble(data['finisher']) * _toDouble(data['finisherPrice']),
         };
 
         entries.forEach((stage, value) {
@@ -329,7 +331,9 @@ class _HomeScreenState extends State<HomeScreen> {
       'recentScans': recentScans.take(8).toList(growable: false),
       'pendingSync': _pendingSyncCount,
       'highestFeedCosts': highestFeedCosts,
-      'pondsNotRecentlyScanned': pondsNotRecentlyScanned.take(10).toList(growable: false),
+      'pondsNotRecentlyScanned': pondsNotRecentlyScanned
+          .take(10)
+          .toList(growable: false),
     };
   }
 
@@ -494,23 +498,27 @@ class _HomeScreenState extends State<HomeScreen> {
                                   // Photo or placeholder
                                   ClipRRect(
                                     borderRadius: BorderRadius.circular(12),
-                                    child: imageUrl != null && imageUrl.isNotEmpty
-                                      ? Image(
-                                        image: _getThumbnailProvider(imageUrl),
-                                        width: 72,
-                                        height: 72,
-                                        fit: BoxFit.cover,
-                                        filterQuality: FilterQuality.low,
-                                        errorBuilder: (_, __, ___) =>
-                                          _buildPhotoPlaceholder(),
-                                        )
+                                    child:
+                                        imageUrl != null && imageUrl.isNotEmpty
+                                        ? Image(
+                                            image: _getThumbnailProvider(
+                                              imageUrl,
+                                            ),
+                                            width: 72,
+                                            height: 72,
+                                            fit: BoxFit.cover,
+                                            filterQuality: FilterQuality.low,
+                                            errorBuilder: (_, __, ___) =>
+                                                _buildPhotoPlaceholder(),
+                                          )
                                         : _buildPhotoPlaceholder(),
                                   ),
                                   const SizedBox(width: 14),
                                   // Pond info
                                   Expanded(
                                     child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: [
                                         Text(
                                           pond.name,
@@ -522,7 +530,9 @@ class _HomeScreenState extends State<HomeScreen> {
                                         ),
                                         if (scannedAt != null)
                                           Padding(
-                                            padding: const EdgeInsets.only(top: 2),
+                                            padding: const EdgeInsets.only(
+                                              top: 2,
+                                            ),
                                             child: Text(
                                               'Scanned: ${_formatDate(scannedAt)}',
                                               style: TextStyle(
@@ -542,7 +552,9 @@ class _HomeScreenState extends State<HomeScreen> {
                                     ),
                                     decoration: BoxDecoration(
                                       color: scan != null
-                                          ? const Color(0xFF00B4D8).withOpacity(0.12)
+                                          ? const Color(
+                                              0xFF00B4D8,
+                                            ).withOpacity(0.12)
                                           : Colors.grey.withOpacity(0.1),
                                       borderRadius: BorderRadius.circular(14),
                                     ),
@@ -602,11 +614,7 @@ class _HomeScreenState extends State<HomeScreen> {
         color: const Color(0xFFE0F7FA),
         borderRadius: BorderRadius.circular(12),
       ),
-      child: const Icon(
-        Icons.phishing,
-        color: Color(0xFF00B4D8),
-        size: 32,
-      ),
+      child: const Icon(Icons.phishing, color: Color(0xFF00B4D8), size: 32),
     );
   }
 
@@ -644,7 +652,7 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() {
       _selectedIndex = index;
     });
-    
+
     // Navigate based on selection
     switch (index) {
       case 0:
@@ -664,18 +672,16 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    String displayName = user?.displayName ?? user?.email?.split('@')[0] ?? 'Farmer';
-    
+    String displayName =
+        user?.displayName ?? user?.email?.split('@')[0] ?? 'Farmer';
+
     return Scaffold(
       body: Container(
         decoration: const BoxDecoration(
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.topRight,
-            colors: [
-              Color(0xFF0066CC),
-              Color(0xFF00B4D8),
-            ],
+            colors: [Color(0xFF0066CC), Color(0xFF00B4D8)],
           ),
         ),
         child: SafeArea(
@@ -769,7 +775,10 @@ class _HomeScreenState extends State<HomeScreen> {
                             ),
                             child: Row(
                               children: [
-                                const Icon(Icons.wifi_off, color: Colors.orange),
+                                const Icon(
+                                  Icons.wifi_off,
+                                  color: Colors.orange,
+                                ),
                                 const SizedBox(width: 10),
                                 Expanded(
                                   child: Text(
@@ -803,10 +812,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             child: Row(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Icon(
-                                  Icons.key_off,
-                                  color: Colors.orange,
-                                ),
+                                const Icon(Icons.key_off, color: Colors.orange),
                                 const SizedBox(width: 10),
                                 Expanded(
                                   child: Text(
@@ -832,10 +838,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             gradient: const LinearGradient(
                               begin: Alignment.topLeft,
                               end: Alignment.bottomRight,
-                              colors: [
-                                Color(0xFF0066CC),
-                                Color(0xFF00B4D8),
-                              ],
+                              colors: [Color(0xFF0066CC), Color(0xFF00B4D8)],
                             ),
                             borderRadius: BorderRadius.circular(20),
                             boxShadow: [
@@ -861,7 +864,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               ),
                               const SizedBox(height: 8),
                               const Text(
-                                'Use AI to predict growth stage, approximate\nsize range, and feed plan',
+                                'Use AI to predict tilapia feed stage, approximate size range, and feed plan.',
                                 style: TextStyle(
                                   color: Colors.white,
                                   fontSize: 15,
@@ -901,16 +904,17 @@ class _HomeScreenState extends State<HomeScreen> {
                                   Navigator.pushNamed(
                                     context,
                                     '/analytics',
-                                    arguments: {
-                                      'openFeedCostTools': true,
-                                    },
+                                    arguments: {'openFeedCostTools': true},
                                   );
                                 },
-                                icon: const Icon(Icons.payments_outlined, size: 20),
+                                icon: const Icon(
+                                  Icons.payments_outlined,
+                                  size: 17,
+                                ),
                                 label: const Text(
                                   'Feed Cost Tools',
                                   style: TextStyle(
-                                    fontSize: 15,
+                                    fontSize: 13,
                                     fontWeight: FontWeight.w600,
                                   ),
                                 ),
@@ -920,8 +924,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                     color: Colors.white.withOpacity(0.7),
                                   ),
                                   padding: const EdgeInsets.symmetric(
-                                    horizontal: 22,
-                                    vertical: 12,
+                                    horizontal: 16,
+                                    vertical: 9,
                                   ),
                                   shape: RoundedRectangleBorder(
                                     borderRadius: BorderRadius.circular(12),
@@ -1007,7 +1011,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                   Navigator.push(
                                     context,
                                     MaterialPageRoute(
-                                      builder: (context) => const PondManagementScreen(),
+                                      builder: (context) =>
+                                          const PondManagementScreen(),
                                     ),
                                   ).then((_) => _loadPonds());
                                 },
@@ -1015,8 +1020,6 @@ class _HomeScreenState extends State<HomeScreen> {
                             ),
                           ],
                         ),
-
-
                       ],
                     ),
                   ),
@@ -1094,124 +1097,120 @@ class _HomeScreenState extends State<HomeScreen> {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-      padding: EdgeInsets.all(compact ? 16 : 20),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Container(
-                padding: EdgeInsets.all(compact ? 8 : 10),
-                decoration: BoxDecoration(
-                  color: iconBgColor,
-                  borderRadius: BorderRadius.circular(10),
+        padding: EdgeInsets.all(compact ? 16 : 20),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.05),
+              blurRadius: 10,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Container(
+                  padding: EdgeInsets.all(compact ? 8 : 10),
+                  decoration: BoxDecoration(
+                    color: iconBgColor,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(icon, color: iconColor, size: compact ? 22 : 24),
                 ),
-                child: Icon(
-                  icon,
-                  color: iconColor,
-                  size: compact ? 22 : 24,
-                ),
-              ),
-              if (trend != null) const SizedBox(width: 8),
-              if (trend != null)
-                Flexible(
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: trendPositive == true
-                            ? const Color(0xFFE8F5E9)
-                            : trendColor != null
-                                ? Colors.red.withOpacity(0.1)
-                                : Colors.grey.withOpacity(0.1),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (trendPositive != null)
-                            Icon(
-                              trendPositive
-                                  ? Icons.arrow_upward
-                                  : Icons.arrow_downward,
-                              size: 12,
-                              color: trendPositive
-                                  ? const Color(0xFF4CAF50)
-                                  : Colors.red,
-                            ),
-                          if (trendPositive != null) const SizedBox(width: 2),
-                          Flexible(
-                            child: Text(
-                              trend,
-                              overflow: TextOverflow.ellipsis,
-                              maxLines: 1,
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: trendPositive == true
+                if (trend != null) const SizedBox(width: 8),
+                if (trend != null)
+                  Flexible(
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: trendPositive == true
+                              ? const Color(0xFFE8F5E9)
+                              : trendColor != null
+                              ? Colors.red.withOpacity(0.1)
+                              : Colors.grey.withOpacity(0.1),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (trendPositive != null)
+                              Icon(
+                                trendPositive
+                                    ? Icons.arrow_upward
+                                    : Icons.arrow_downward,
+                                size: 12,
+                                color: trendPositive
                                     ? const Color(0xFF4CAF50)
-                                    : trendColor ?? Colors.red,
+                                    : Colors.red,
+                              ),
+                            if (trendPositive != null) const SizedBox(width: 2),
+                            Flexible(
+                              child: Text(
+                                trend,
+                                overflow: TextOverflow.ellipsis,
+                                maxLines: 1,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: trendPositive == true
+                                      ? const Color(0xFF4CAF50)
+                                      : trendColor ?? Colors.red,
+                                ),
                               ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
-            ],
-          ),
-          SizedBox(height: compact ? 12 : 16),
-          Text(
-            value,
-            maxLines: compact ? 2 : null,
-            overflow: compact ? TextOverflow.ellipsis : TextOverflow.visible,
-            style: TextStyle(
-              fontSize: compact ? 18 : 24,
-              fontWeight: FontWeight.bold,
-              color: const Color(0xFF1A1A1A),
-              letterSpacing: -0.5,
+              ],
             ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            label,
-            style: const TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w500,
-              color: Colors.grey,
-            ),
-          ),
-          if (subtitle != null) ...[
-            const SizedBox(height: 2),
+            SizedBox(height: compact ? 12 : 16),
             Text(
-              subtitle,
+              value,
+              maxLines: compact ? 2 : null,
+              overflow: compact ? TextOverflow.ellipsis : TextOverflow.visible,
+              style: TextStyle(
+                fontSize: compact ? 18 : 24,
+                fontWeight: FontWeight.bold,
+                color: const Color(0xFF1A1A1A),
+                letterSpacing: -0.5,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              label,
               style: const TextStyle(
-                fontSize: 12,
+                fontSize: 13,
                 fontWeight: FontWeight.w500,
                 color: Colors.grey,
               ),
             ),
+            if (subtitle != null) ...[
+              const SizedBox(height: 2),
+              Text(
+                subtitle,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: Colors.grey,
+                ),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
-    ),
     );
   }
 }

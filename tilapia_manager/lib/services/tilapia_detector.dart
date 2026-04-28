@@ -20,25 +20,50 @@ class TilapiaDetector {
   // Model input/output shapes
   static const int inputSize = 224;
   static const int numChannels = 3; // RGB
-  static const int numClasses = 5;  // Fry, Booster, Starter, Grower, Finisher
+  static const int numClasses = 5; // Fry, Booster, Starter, Grower, Finisher
   static const double confidenceThreshold = 60.0; // below this = low quality
+  static const int boosterClassIndex = 0;
+  static const int fryClassIndex = 2;
+  static const int growerClassIndex = 3;
+  static const int starterClassIndex = 4;
+  static const double fryBoosterTieGap = 0.10;
+  static const double fryBoosterMinFryScore = 0.22;
+  static const double softFryBoosterGap = 0.16;
+  static const double softFryBoosterMinFryScore = 0.18;
+  static const double focusedFryBoosterMargin = 0.08;
+  static const double relaxedFryConfidenceThreshold = 45.0;
+  static const double relaxedGrowerConfidenceThreshold = 50.0;
+  static const double relaxedTopGapThreshold = 0.08;
+  static const double lowLightLumaThreshold = 78.0;
+  static const double veryLowLightLumaThreshold = 60.0;
+  static const double tinyFishLengthRatioUpperBound = 0.32;
+  static const double closeFishLengthRatioLowerBound = 0.36;
+  static const double fryLengthRatioUpperBound = 0.24;
+  static const double fryAreaRatioUpperBound = 0.040;
+  static const double forcedFryLengthRatioUpperBound = 0.18;
+  static const double forcedFryAreaRatioUpperBound = 0.018;
+  static const double minimumFryScoreForOverride = 0.18;
+  static const double calibratedFryLengthRatioUpperBound = 0.26;
+  static const double calibratedFryAreaRatioUpperBound = 0.020;
+  static const double calibratedBoosterConfidenceUpperBound = 0.90;
+  static const double calibratedFryScoreFloor = 0.10;
 
   // Class labels matching model output order
   static const List<String> classLabels = [
-    'Booster',   // index 0 (alphabetical)
-    'Finisher',  // index 1
-    'Fry',       // index 2
-    'Grower',    // index 3
-    'Starter',   // index 4
-];
+    'Booster', // index 0 (alphabetical)
+    'Finisher', // index 1
+    'Fry', // index 2
+    'Grower', // index 3
+    'Starter', // index 4
+  ];
 
-static const List<double> classSizes = [
-    3.0,   // Booster
-    25.0,  // Finisher
-    1.0,   // Fry
-    15.0,  // Grower
-    7.0,   // Starter
-];
+  static const List<double> classSizes = [
+    3.0, // Booster
+    25.0, // Finisher
+    1.0, // Fry
+    15.0, // Grower
+    7.0, // Starter
+  ];
 
   Future<Map<String, dynamic>?> _loadModelMetadata() async {
     if (_sharedModelMetadata != null) {
@@ -47,7 +72,9 @@ static const List<double> classSizes = [
 
     try {
       _sharedMetadataLoadFuture ??= () async {
-        final raw = await rootBundle.loadString('assets/model/tilapia_metadata.json');
+        final raw = await rootBundle.loadString(
+          'assets/model/tilapia_metadata.json',
+        );
         final decoded = jsonDecode(raw);
         if (decoded is Map<String, dynamic>) {
           return decoded;
@@ -82,7 +109,9 @@ static const List<double> classSizes = [
         return;
       }
 
-      _sharedLoadFuture ??= Interpreter.fromAsset('assets/model/tilapia.tflite');
+      _sharedLoadFuture ??= Interpreter.fromAsset(
+        'assets/model/tilapia.tflite',
+      );
       _sharedInterpreter = await _sharedLoadFuture;
       _sharedLoadFuture = null;
 
@@ -115,15 +144,42 @@ static const List<double> classSizes = [
   bool get isModelLoaded => _isModelLoaded;
 
   /// Preprocess image for model input (EfficientNet preprocessing)
-  List<List<List<List<double>>>> _preprocessImage(img.Image image) {
+  List<List<List<List<double>>>> _preprocessImage(
+    img.Image image, {
+    double cropScale = 1.0,
+    double anchorX = 0.5,
+    double anchorY = 0.5,
+    bool preserveFullBody = false,
+  }) {
+    img.Image workingImage = image;
+    if (preserveFullBody && image.height > image.width * 1.2) {
+      final int squareSize = image.height;
+      final padded = img.Image(width: squareSize, height: squareSize);
+      img.compositeImage(
+        padded,
+        image,
+        dstX: ((squareSize - image.width) / 2).round(),
+        dstY: 0,
+      );
+      workingImage = padded;
+    }
+
     // Center-crop to square before resizing to avoid aspect-ratio distortion.
     // Without this, portrait and landscape images get stretched differently,
     // causing orientation-dependent classification results.
-    final int cropSize = image.width < image.height ? image.width : image.height;
-    final int offsetX = (image.width - cropSize) ~/ 2;
-    final int offsetY = (image.height - cropSize) ~/ 2;
+    final int baseCropSize = workingImage.width < workingImage.height
+        ? workingImage.width
+        : workingImage.height;
+    final int cropSize = (baseCropSize * cropScale).round().clamp(
+      1,
+      baseCropSize,
+    );
+    final int maxOffsetX = workingImage.width - cropSize;
+    final int maxOffsetY = workingImage.height - cropSize;
+    final int offsetX = (maxOffsetX * anchorX).round().clamp(0, maxOffsetX);
+    final int offsetY = (maxOffsetY * anchorY).round().clamp(0, maxOffsetY);
     img.Image croppedImage = img.copyCrop(
-      image,
+      workingImage,
       x: offsetX,
       y: offsetY,
       width: cropSize,
@@ -144,16 +200,13 @@ static const List<double> classSizes = [
       1,
       (index) => List.generate(
         inputSize,
-        (y) => List.generate(
-          inputSize,
-          (x) {
-            final pixel = resizedImage.getPixel(x, y);
-            double r = pixel.r.toDouble();
-            double g = pixel.g.toDouble();
-            double b = pixel.b.toDouble();
-            return [r, g, b];
-          },
-        ),
+        (y) => List.generate(inputSize, (x) {
+          final pixel = resizedImage.getPixel(x, y);
+          double r = pixel.r.toDouble();
+          double g = pixel.g.toDouble();
+          double b = pixel.b.toDouble();
+          return [r, g, b];
+        }),
       ),
     );
 
@@ -179,37 +232,295 @@ static const List<double> classSizes = [
       // Fix EXIF orientation (camera photos are often stored rotated)
       image = img.bakeOrientation(image);
 
-      // Orientation robustness: classify across rotations and keep the
-      // highest-confidence result so portrait/landscape shots are consistent.
-      final classification = _classifyImageWithRotationSearch(
+      final ambientLuma = _estimateLuma(image);
+      final morphology = _estimateFishMorphology(image);
+      final double lengthRatio = morphology['lengthRatio'] as double;
+      final double areaRatio = morphology['areaRatio'] as double;
+      final bool hasValidMorphology = morphology['isValid'] == true;
+      final double fishCenterXNorm = morphology['centerXNorm'] as double;
+      final double fishCenterYNorm = morphology['centerYNorm'] as double;
+      final bool tinyFishProfile =
+          hasValidMorphology && lengthRatio <= tinyFishLengthRatioUpperBound;
+      final bool closeFishProfile =
+          hasValidMorphology && lengthRatio >= closeFishLengthRatioLowerBound;
+      List<double>? focusedScoresForDecision;
+
+      final List<double> baseCropScales = closeFishProfile
+          ? const [1.0]
+          : (tinyFishProfile ? const [1.0, 0.92, 0.85] : const [1.0, 0.95]);
+      final bool includeCornerCropsForZoom = tinyFishProfile && !closeFishProfile;
+
+      // Small-object robustness: average predictions across rotations and
+      // light zoom crops to reduce Fry/Booster flip-flopping.
+      final baseClassification = _classifyImageWithAugmentation(
         image,
-        const [0, 90, 180, 270],
+        rotationAngles: const [0, 90],
+        cropScales: baseCropScales,
+        includeCornerCropsForZoom: includeCornerCropsForZoom,
+        preserveFullBody: closeFishProfile,
       );
 
-      final int detectedClass = classification['classIndex'] as int;
-      final double maxScore = classification['confidence'] as double;
-      final List<double> scores =
-          List<double>.from(classification['scores'] as List<double>);
+      Map<String, dynamic> classification = baseClassification;
+      if (ambientLuma < lowLightLumaThreshold) {
+        final enhancedImage = _enhanceLowLight(image);
+        final enhancedClassification = _classifyImageWithAugmentation(
+          enhancedImage,
+          rotationAngles: const [0, 90],
+          cropScales: baseCropScales,
+          includeCornerCropsForZoom: includeCornerCropsForZoom,
+          preserveFullBody: closeFishProfile,
+        );
+
+        final baseScores = List<double>.from(
+          baseClassification['scores'] as List<double>,
+        );
+        final enhancedScores = List<double>.from(
+          enhancedClassification['scores'] as List<double>,
+        );
+        final blendedScores = List<double>.generate(
+          numClasses,
+          (i) => (baseScores[i] * 0.4) + (enhancedScores[i] * 0.6),
+        );
+        classification = _buildClassificationFromScores(blendedScores);
+      }
+
+      if (tinyFishProfile) {
+        final focusScale = (lengthRatio * 2.5).clamp(0.55, 0.78);
+        final focusedClassification = _classifyFocusedObject(
+          image,
+          centerXNorm: fishCenterXNorm,
+          centerYNorm: fishCenterYNorm,
+          cropScale: focusScale,
+        );
+        final focusedScores = List<double>.from(
+          focusedClassification['scores'] as List<double>,
+        );
+        focusedScoresForDecision = focusedScores;
+        final baseScores = List<double>.from(
+          classification['scores'] as List<double>,
+        );
+        final double focusWeight;
+        if (lengthRatio <= 0.16) {
+          focusWeight = 0.40;
+        } else if (lengthRatio <= 0.24) {
+          focusWeight = 0.30;
+        } else {
+          focusWeight = 0.20;
+        }
+        final mergedScores = List<double>.generate(
+          numClasses,
+          (i) =>
+              (baseScores[i] * (1 - focusWeight)) +
+              (focusedScores[i] * focusWeight),
+        );
+        classification = _buildClassificationFromScores(mergedScores);
+      }
+
+      final List<double> scores = List<double>.from(
+        classification['scores'] as List<double>,
+      );
+      final List<double> rawScores = List<double>.from(scores);
+      final double rawFryScore = rawScores[fryClassIndex];
+      final double rawBoosterScore = rawScores[boosterClassIndex];
+      final double rawStarterScore = rawScores[starterClassIndex];
+      int detectedClass = classification['classIndex'] as int;
+      double maxScore = classification['confidence'] as double;
+      final double originalTopScore = maxScore;
+      final int secondClass = classification['secondClassIndex'] as int;
+      final double secondScore = classification['secondConfidence'] as double;
+      final double topGap = maxScore - secondScore;
+      String overrideRule = 'none';
+
+      // If Booster and Fry are very close, favor Fry slightly to improve
+      // small-fish recall in borderline cases.
+      if (detectedClass == boosterClassIndex &&
+          secondClass == fryClassIndex &&
+          topGap <= fryBoosterTieGap &&
+          secondScore >= fryBoosterMinFryScore) {
+        detectedClass = fryClassIndex;
+        maxScore = secondScore;
+        overrideRule = 'close_booster_fry_gap';
+      }
+
+      // Under low light, booster/fry boundaries are noisy. Prefer Fry when
+      // the two classes are close to avoid systematic Booster bias.
+      if (ambientLuma < lowLightLumaThreshold &&
+          detectedClass == boosterClassIndex &&
+          secondClass == fryClassIndex &&
+          topGap <= 0.14) {
+        detectedClass = fryClassIndex;
+        maxScore = secondScore;
+        overrideRule = 'low_light_booster_fry_guard';
+      }
+
+      // Broader tie-break for Booster/Fry confusion, but only when there is
+      // additional evidence (dim scene or focused crop prefers Fry).
+      final bool focusedSuggestsFry =
+          focusedScoresForDecision != null &&
+          (focusedScoresForDecision[fryClassIndex] -
+                  focusedScoresForDecision[boosterClassIndex]) >=
+              focusedFryBoosterMargin;
+      if (detectedClass == boosterClassIndex &&
+          secondClass == fryClassIndex &&
+          topGap <= softFryBoosterGap &&
+          secondScore >= softFryBoosterMinFryScore &&
+          (ambientLuma < (lowLightLumaThreshold + 8) || focusedSuggestsFry)) {
+        detectedClass = fryClassIndex;
+        maxScore = secondScore;
+        overrideRule = 'soft_booster_fry_gap';
+      }
+
+      final bool morphologySuggestsFry =
+          hasValidMorphology &&
+          lengthRatio <= fryLengthRatioUpperBound &&
+          areaRatio <= fryAreaRatioUpperBound;
+
+      if (detectedClass == boosterClassIndex &&
+          morphologySuggestsFry &&
+          rawFryScore >= minimumFryScoreForOverride &&
+          (topGap < 0.55 || maxScore < 0.985)) {
+        detectedClass = fryClassIndex;
+        maxScore = (rawFryScore + rawBoosterScore) / 2;
+        overrideRule = 'morphology_suggests_fry';
+      }
+
+      final bool morphologyStronglySuggestsFry =
+          hasValidMorphology &&
+          lengthRatio <= forcedFryLengthRatioUpperBound &&
+          areaRatio <= forcedFryAreaRatioUpperBound;
+      if (detectedClass == boosterClassIndex && morphologyStronglySuggestsFry) {
+        detectedClass = fryClassIndex;
+        maxScore = rawFryScore;
+        overrideRule = 'morphology_strong_fry';
+      }
+
+      // Calibration from field diagnostics: for very small fish profiles,
+      // Booster can dominate despite visible fry morphology.
+      final bool morphologyCalibratedFry =
+          hasValidMorphology &&
+          lengthRatio <= calibratedFryLengthRatioUpperBound &&
+          areaRatio <= calibratedFryAreaRatioUpperBound;
+      if (detectedClass == boosterClassIndex &&
+          morphologyCalibratedFry &&
+          maxScore <= calibratedBoosterConfidenceUpperBound &&
+          rawFryScore >= calibratedFryScoreFloor) {
+        detectedClass = fryClassIndex;
+        maxScore = (rawFryScore + rawBoosterScore) / 2;
+        overrideRule = 'morphology_calibrated_fry';
+      }
+
+      // If focused tiny-object crop strongly favors Fry, use it as a final
+      // disambiguation signal against Booster.
+      if (detectedClass == boosterClassIndex &&
+          focusedSuggestsFry &&
+          rawFryScore >= softFryBoosterMinFryScore) {
+        detectedClass = fryClassIndex;
+        final focusedFryScore = focusedScoresForDecision[fryClassIndex];
+        maxScore = focusedFryScore > rawFryScore
+            ? focusedFryScore
+            : rawFryScore;
+        overrideRule = 'focused_fry_disambiguation';
+      }
+
+      final bool normalDistanceFryProfile =
+          hasValidMorphology &&
+          lengthRatio > tinyFishLengthRatioUpperBound &&
+          lengthRatio <= 0.34 &&
+          areaRatio <= 0.08;
+      if (detectedClass == boosterClassIndex &&
+          normalDistanceFryProfile &&
+          rawFryScore >= 0.25 &&
+          rawBoosterScore < 0.80) {
+        detectedClass = fryClassIndex;
+        maxScore = (rawFryScore + rawBoosterScore) / 2;
+        overrideRule = 'normal_distance_fry_rescue';
+      }
+
+      if (closeFishProfile &&
+          detectedClass == growerClassIndex &&
+          secondClass == starterClassIndex &&
+          topGap <= 0.20 &&
+          rawStarterScore >= 0.25) {
+        detectedClass = starterClassIndex;
+        maxScore = rawStarterScore;
+        overrideRule = 'close_grower_starter_guard';
+      }
 
       double confidence = maxScore * 100;
       double predictedSize = classSizes[detectedClass];
       String detectedLabel = classLabels[detectedClass];
 
+      final bool acceptedByMorphologyOverride = overrideRule.startsWith(
+        'morphology_',
+      );
+      final bool acceptedByBoosterFryOverride =
+          overrideRule == 'close_booster_fry_gap' ||
+          overrideRule == 'low_light_booster_fry_guard' ||
+          overrideRule == 'soft_booster_fry_gap' ||
+          overrideRule == 'focused_fry_disambiguation';
+      final bool acceptedByCloseUpGuard =
+          overrideRule == 'close_grower_starter_guard' ||
+          overrideRule == 'normal_distance_fry_rescue';
+
       print('Detected class: $detectedLabel (index: $detectedClass)');
       print('Confidence: ${confidence.toStringAsFixed(1)}%');
       print('All scores: $scores');
+      print(
+        'Scale profile: tiny=$tinyFishProfile close=$closeFishProfile '
+        'scales=$baseCropScales cornerZoom=$includeCornerCropsForZoom '
+        'focused=${focusedScoresForDecision != null} '
+        'Diagnostics: luma=${ambientLuma.toStringAsFixed(1)} '
+        'lenRatio=${lengthRatio.toStringAsFixed(4)} '
+        'areaRatio=${areaRatio.toStringAsFixed(4)} '
+        'topGap=${topGap.toStringAsFixed(4)} '
+        'originalTop=${originalTopScore.toStringAsFixed(4)} '
+        'booster=${rawBoosterScore.toStringAsFixed(4)} '
+        'fry=${rawFryScore.toStringAsFixed(4)} '
+        'starter=${rawStarterScore.toStringAsFixed(4)} '
+        'override=$overrideRule',
+      );
+
+      final bool hasStrongSeparation = topGap >= relaxedTopGapThreshold;
+      final bool acceptedByRelaxedFryRule =
+          detectedClass == fryClassIndex &&
+          confidence >= relaxedFryConfidenceThreshold &&
+          hasStrongSeparation;
+      final bool acceptedByRelaxedGrowerRule =
+          detectedClass == growerClassIndex &&
+          confidence >= relaxedGrowerConfidenceThreshold &&
+          hasStrongSeparation;
+      final bool acceptedByDefaultRule = confidence >= confidenceThreshold;
+      final bool isAccepted =
+          acceptedByDefaultRule ||
+          acceptedByMorphologyOverride ||
+          acceptedByBoosterFryOverride ||
+          acceptedByCloseUpGuard ||
+          acceptedByRelaxedFryRule ||
+          acceptedByRelaxedGrowerRule;
+
+      // Very dark shots with weak class separation should be recaptured.
+      final bool rejectForVeryLowLight =
+          ambientLuma < veryLowLightLumaThreshold && topGap < 0.10;
 
       // Low confidence means uncertain classification for this stage model.
-      if (confidence < confidenceThreshold) {
+      if (!isAccepted || rejectForVeryLowLight) {
         return {
           'isLowConfidence': true,
           'confidence': double.parse(confidence.toStringAsFixed(1)),
           'allScores': scores,
+          'topGap': double.parse(topGap.toStringAsFixed(4)),
+          'ambientLuma': double.parse(ambientLuma.toStringAsFixed(1)),
+          'fishLengthRatio': double.parse(lengthRatio.toStringAsFixed(4)),
+          'fishAreaRatio': double.parse(areaRatio.toStringAsFixed(4)),
+          'fishCenterXNorm': double.parse(fishCenterXNorm.toStringAsFixed(4)),
+          'fishCenterYNorm': double.parse(fishCenterYNorm.toStringAsFixed(4)),
+          'overrideRule': overrideRule,
           'classifierScope': 'tilapia_stage_5_class',
           'uncertaintyPolicy':
-              'accept_stage_if_confidence_gte_${confidenceThreshold.toStringAsFixed(0)}',
-          'uncertaintyReason':
-              'low_confidence_no_explicit_non_tilapia_class',
+              'accept_if_confidence_gte_${confidenceThreshold.toStringAsFixed(0)}_or_heuristic_fry_overrides_or_relaxed_fry_grower_with_gap_and_not_very_dark',
+          'uncertaintyReason': rejectForVeryLowLight
+              ? 'very_low_light_and_weak_class_separation'
+              : 'low_confidence_no_explicit_non_tilapia_class',
         };
       }
 
@@ -225,9 +536,25 @@ static const List<double> classSizes = [
         'confidence': double.parse(confidence.toStringAsFixed(1)),
         'classifierScope': 'tilapia_stage_5_class',
         'uncertaintyPolicy':
-            'accept_stage_if_confidence_gte_${confidenceThreshold.toStringAsFixed(0)}',
+            'accept_if_confidence_gte_${confidenceThreshold.toStringAsFixed(0)}_or_heuristic_fry_overrides_or_relaxed_fry_grower_with_gap',
+        'acceptedByRule': acceptedByDefaultRule
+            ? 'default'
+            : (acceptedByMorphologyOverride ||
+                  acceptedByBoosterFryOverride ||
+                  acceptedByCloseUpGuard
+                  ? overrideRule
+                  : (acceptedByRelaxedFryRule
+                        ? 'relaxed_fry'
+                        : 'relaxed_grower')),
+        'ambientLuma': double.parse(ambientLuma.toStringAsFixed(1)),
+        'fishLengthRatio': double.parse(lengthRatio.toStringAsFixed(4)),
+        'fishAreaRatio': double.parse(areaRatio.toStringAsFixed(4)),
+        'fishCenterXNorm': double.parse(fishCenterXNorm.toStringAsFixed(4)),
+        'fishCenterYNorm': double.parse(fishCenterYNorm.toStringAsFixed(4)),
+        'overrideRule': overrideRule,
         'detectedClass': detectedLabel,
         'allScores': scores,
+        'topGap': double.parse(topGap.toStringAsFixed(4)),
         'stage': feedInfo['stage'],
         'stageNumber': feedInfo['stageNumber'],
         'feedType': feedInfo['feedType'],
@@ -366,12 +693,24 @@ static const List<double> classSizes = [
   }
 
   /// Run inference on a single image (from decoded img.Image) without file I/O
-  Map<String, dynamic> _classifyImage(img.Image image) {
+  Map<String, dynamic> _classifyImage(
+    img.Image image, {
+    double cropScale = 1.0,
+    double anchorX = 0.5,
+    double anchorY = 0.5,
+    bool preserveFullBody = false,
+  }) {
     if (!_isModelLoaded || _interpreter == null) {
       throw Exception('Model not loaded. Call loadModel() first.');
     }
 
-    var input = _preprocessImage(image);
+    var input = _preprocessImage(
+      image,
+      cropScale: cropScale,
+      anchorX: anchorX,
+      anchorY: anchorY,
+      preserveFullBody: preserveFullBody,
+    );
     var output = List.filled(numClasses, 0.0).reshape([1, numClasses]);
     _interpreter!.run(input, output);
 
@@ -392,11 +731,15 @@ static const List<double> classSizes = [
     };
   }
 
-  Map<String, dynamic> _classifyImageWithRotationSearch(
-    img.Image image,
-    List<int> rotationAngles,
-  ) {
-    Map<String, dynamic>? bestResult;
+  Map<String, dynamic> _classifyImageWithAugmentation(
+    img.Image image, {
+    required List<int> rotationAngles,
+    required List<double> cropScales,
+    bool includeCornerCropsForZoom = false,
+    bool preserveFullBody = false,
+  }) {
+    final List<double> scoreSums = List<double>.filled(numClasses, 0);
+    int sampleCount = 0;
 
     for (final angle in rotationAngles) {
       final img.Image candidate;
@@ -415,24 +758,285 @@ static const List<double> classSizes = [
           break;
       }
 
-      final result = _classifyImage(candidate);
-      if (bestResult == null ||
-          (result['confidence'] as double) >
-              (bestResult['confidence'] as double)) {
-        bestResult = {
-          ...result,
-          'rotationDegrees': angle % 360,
-        };
+      for (final scale in cropScales) {
+        final result = _classifyImage(
+          candidate,
+          cropScale: scale,
+          anchorX: 0.5,
+          anchorY: 0.5,
+          preserveFullBody: preserveFullBody,
+        );
+        final scores = List<double>.from(result['scores'] as List<double>);
+        for (int i = 0; i < numClasses; i++) {
+          scoreSums[i] += scores[i];
+        }
+        sampleCount++;
+
+        if (includeCornerCropsForZoom && scale < 1.0) {
+          final corners = const [(0.0, 0.0), (1.0, 1.0)];
+          for (final (x, y) in corners) {
+            final cornerResult = _classifyImage(
+              candidate,
+              cropScale: scale,
+              anchorX: x,
+              anchorY: y,
+              preserveFullBody: preserveFullBody,
+            );
+            final cornerScores = List<double>.from(
+              cornerResult['scores'] as List<double>,
+            );
+            for (int i = 0; i < numClasses; i++) {
+              scoreSums[i] += cornerScores[i];
+            }
+            sampleCount++;
+          }
+        }
       }
     }
 
-    return bestResult!;
+    if (sampleCount == 0) {
+      throw Exception('No augmented samples were generated.');
+    }
+
+    final averagedScores = scoreSums
+        .map((s) => s / sampleCount)
+        .toList(growable: false);
+
+    final result = _buildClassificationFromScores(averagedScores);
+    return {...result, 'sampleCount': sampleCount};
+  }
+
+  Map<String, dynamic> _buildClassificationFromScores(List<double> scores) {
+    int first = 0;
+    int second = 0;
+    double firstScore = scores[0];
+    double secondScore = -1;
+    for (int i = 1; i < scores.length; i++) {
+      final value = scores[i];
+      if (value > firstScore) {
+        second = first;
+        secondScore = firstScore;
+        first = i;
+        firstScore = value;
+      } else if (value > secondScore) {
+        second = i;
+        secondScore = value;
+      }
+    }
+
+    if (secondScore < 0) {
+      second = first;
+      secondScore = firstScore;
+    }
+
+    return {
+      'classIndex': first,
+      'confidence': firstScore,
+      'secondClassIndex': second,
+      'secondConfidence': secondScore,
+      'scores': scores,
+    };
+  }
+
+  Map<String, dynamic> _classifyFocusedObject(
+    img.Image image, {
+    required double centerXNorm,
+    required double centerYNorm,
+    required double cropScale,
+  }) {
+    final List<double> scoreSums = List<double>.filled(numClasses, 0);
+    int sampleCount = 0;
+
+    final scales = [cropScale, (cropScale * 0.94).clamp(0.40, 1.0)];
+    for (final scale in scales) {
+      final result = _classifyImage(
+        image,
+        cropScale: scale,
+        anchorX: centerXNorm,
+        anchorY: centerYNorm,
+      );
+      final scores = List<double>.from(result['scores'] as List<double>);
+      for (int i = 0; i < numClasses; i++) {
+        scoreSums[i] += scores[i];
+      }
+      sampleCount++;
+    }
+
+    final averagedScores = scoreSums
+        .map((s) => s / sampleCount)
+        .toList(growable: false);
+    return _buildClassificationFromScores(averagedScores);
+  }
+
+  double _estimateLuma(img.Image image) {
+    final resized = img.copyResize(
+      image,
+      width: 64,
+      height: 64,
+      interpolation: img.Interpolation.average,
+    );
+
+    double sum = 0;
+    for (int y = 0; y < resized.height; y++) {
+      for (int x = 0; x < resized.width; x++) {
+        final p = resized.getPixel(x, y);
+        final luma = (0.2126 * p.r) + (0.7152 * p.g) + (0.0722 * p.b);
+        sum += luma;
+      }
+    }
+
+    return sum / (resized.width * resized.height);
+  }
+
+  Map<String, dynamic> _estimateFishMorphology(img.Image image) {
+    final resized = img.copyResize(
+      image,
+      width: 160,
+      height: 160,
+      interpolation: img.Interpolation.linear,
+    );
+
+    final int w = resized.width;
+    final int h = resized.height;
+    final int totalPixels = w * h;
+
+    double lumaSum = 0;
+    for (int y = 0; y < h; y++) {
+      for (int x = 0; x < w; x++) {
+        final p = resized.getPixel(x, y);
+        lumaSum += (0.2126 * p.r) + (0.7152 * p.g) + (0.0722 * p.b);
+      }
+    }
+
+    final double meanLuma = lumaSum / totalPixels;
+    final double darkThreshold = (meanLuma * 0.72).clamp(30, 195).toDouble();
+
+    final visited = List<bool>.filled(totalPixels, false);
+    int bestArea = 0;
+    int bestMinX = 0;
+    int bestMaxX = 0;
+    int bestMinY = 0;
+    int bestMaxY = 0;
+
+    int index(int x, int y) => (y * w) + x;
+
+    bool isForeground(int x, int y) {
+      final p = resized.getPixel(x, y);
+      final luma = (0.2126 * p.r) + (0.7152 * p.g) + (0.0722 * p.b);
+      final maxC = [p.r, p.g, p.b].reduce((a, b) => a > b ? a : b).toDouble();
+      final minC = [p.r, p.g, p.b].reduce((a, b) => a < b ? a : b).toDouble();
+      final saturation = maxC == 0 ? 0 : ((maxC - minC) / maxC) * 255;
+      return luma < darkThreshold ||
+          (luma < darkThreshold + 10 && saturation > 20);
+    }
+
+    final dx = [-1, 0, 1, -1, 1, -1, 0, 1];
+    final dy = [-1, -1, -1, 0, 0, 1, 1, 1];
+
+    for (int y = 0; y < h; y++) {
+      for (int x = 0; x < w; x++) {
+        final start = index(x, y);
+        if (visited[start] || !isForeground(x, y)) {
+          visited[start] = true;
+          continue;
+        }
+
+        final queueX = <int>[x];
+        final queueY = <int>[y];
+        visited[start] = true;
+        int area = 0;
+        int minX = x;
+        int maxX = x;
+        int minY = y;
+        int maxY = y;
+
+        for (int q = 0; q < queueX.length; q++) {
+          final cx = queueX[q];
+          final cy = queueY[q];
+          area++;
+          if (cx < minX) minX = cx;
+          if (cx > maxX) maxX = cx;
+          if (cy < minY) minY = cy;
+          if (cy > maxY) maxY = cy;
+
+          for (int k = 0; k < dx.length; k++) {
+            final nx = cx + dx[k];
+            final ny = cy + dy[k];
+            if (nx < 0 || ny < 0 || nx >= w || ny >= h) {
+              continue;
+            }
+            final ni = index(nx, ny);
+            if (visited[ni]) {
+              continue;
+            }
+            visited[ni] = true;
+            if (isForeground(nx, ny)) {
+              queueX.add(nx);
+              queueY.add(ny);
+            }
+          }
+        }
+
+        if (area > bestArea) {
+          bestArea = area;
+          bestMinX = minX;
+          bestMaxX = maxX;
+          bestMinY = minY;
+          bestMaxY = maxY;
+        }
+      }
+    }
+
+    final int minValidArea = meanLuma > 140 ? 15 : 40;
+    if (bestArea < minValidArea) {
+      return {
+        'isValid': false,
+        'lengthRatio': 1.0,
+        'areaRatio': 1.0,
+        'centerXNorm': 0.5,
+        'centerYNorm': 0.5,
+      };
+    }
+
+    final bboxW = (bestMaxX - bestMinX + 1).toDouble();
+    final bboxH = (bestMaxY - bestMinY + 1).toDouble();
+    final longSide = bboxW > bboxH ? bboxW : bboxH;
+    final lengthRatio = longSide / (w < h ? w : h);
+    final areaRatio = bestArea / totalPixels;
+    final centerXNorm = ((bestMinX + bestMaxX) / 2) / w;
+    final centerYNorm = ((bestMinY + bestMaxY) / 2) / h;
+
+    return {
+      'isValid': true,
+      'lengthRatio': lengthRatio,
+      'areaRatio': areaRatio,
+      'centerXNorm': centerXNorm,
+      'centerYNorm': centerYNorm,
+    };
+  }
+
+  img.Image _enhanceLowLight(img.Image image) {
+    final adjusted = img.adjustColor(
+      image,
+      gamma: 0.82,
+      contrast: 1.12,
+      brightness: 0.06,
+    );
+
+    return img.copyResize(
+      adjusted,
+      width: image.width,
+      height: image.height,
+      interpolation: img.Interpolation.linear,
+    );
   }
 
   /// Analyze multiple frames extracted from a video and aggregate results.
   /// [framePaths] is a list of image file paths (frames extracted from video).
   /// Returns the best aggregated result using majority voting + confidence.
-  Future<Map<String, dynamic>> detectFishFromFrames(List<String> framePaths) async {
+  Future<Map<String, dynamic>> detectFishFromFrames(
+    List<String> framePaths,
+  ) async {
     if (!_isModelLoaded || _interpreter == null) {
       throw Exception('Model not loaded. Call loadModel() first.');
     }
@@ -459,8 +1063,24 @@ static const List<double> classSizes = [
 
         // Fix EXIF orientation for video frame thumbnails
         image = img.bakeOrientation(image);
+        final morphology = _estimateFishMorphology(image);
+        final double lengthRatio = morphology['lengthRatio'] as double;
+        final bool hasValidMorphology = morphology['isValid'] == true;
+        final bool tinyFishProfile =
+            hasValidMorphology && lengthRatio <= tinyFishLengthRatioUpperBound;
+        final bool closeFishProfile =
+            hasValidMorphology && lengthRatio >= closeFishLengthRatioLowerBound;
+        final List<double> frameCropScales = closeFishProfile
+            ? const [1.0]
+            : (tinyFishProfile ? const [1.0, 0.92, 0.85] : const [1.0, 0.95]);
 
-        final result = _classifyImageWithRotationSearch(image, const [0, 90]);
+        final result = _classifyImageWithAugmentation(
+          image,
+          rotationAngles: const [0, 90],
+          cropScales: frameCropScales,
+          includeCornerCropsForZoom: tinyFishProfile && !closeFishProfile,
+          preserveFullBody: closeFishProfile,
+        );
         int classIdx = result['classIndex'];
         double conf = result['confidence'];
 
@@ -474,7 +1094,9 @@ static const List<double> classSizes = [
           bestFrameClass = classIdx;
         }
 
-        print('Frame $i: ${classLabels[classIdx]} (${(conf * 100).toStringAsFixed(1)}%)');
+        print(
+          'Frame $i: ${classLabels[classIdx]} (${(conf * 100).toStringAsFixed(1)}%)',
+        );
       } catch (e) {
         print('Error analyzing frame $i: $e');
         continue;
@@ -488,10 +1110,14 @@ static const List<double> classSizes = [
     // Find class with most votes; break ties by average confidence
     int winningClass = 0;
     int maxVotes = voteCounts[0];
-    double maxAvgConf = voteCounts[0] > 0 ? confidenceSums[0] / voteCounts[0] : 0;
+    double maxAvgConf = voteCounts[0] > 0
+        ? confidenceSums[0] / voteCounts[0]
+        : 0;
 
     for (int i = 1; i < numClasses; i++) {
-      double avgConf = voteCounts[i] > 0 ? confidenceSums[i] / voteCounts[i] : 0;
+      double avgConf = voteCounts[i] > 0
+          ? confidenceSums[i] / voteCounts[i]
+          : 0;
       if (voteCounts[i] > maxVotes ||
           (voteCounts[i] == maxVotes && avgConf > maxAvgConf)) {
         winningClass = i;
@@ -507,12 +1133,18 @@ static const List<double> classSizes = [
     print('--- Video Analysis Summary ---');
     print('Frames analyzed: $totalAnalyzed / ${framePaths.length}');
     for (int i = 0; i < numClasses; i++) {
-      double avg = voteCounts[i] > 0 ? (confidenceSums[i] / voteCounts[i]) * 100 : 0;
-      print('  ${classLabels[i]}: ${voteCounts[i]} votes, avg ${avg.toStringAsFixed(1)}%');
+      double avg = voteCounts[i] > 0
+          ? (confidenceSums[i] / voteCounts[i]) * 100
+          : 0;
+      print(
+        '  ${classLabels[i]}: ${voteCounts[i]} votes, avg ${avg.toStringAsFixed(1)}%',
+      );
     }
     print('Winner: $detectedLabel (${confidence.toStringAsFixed(1)}%)');
-    print('Best single frame: #$bestFrameIndex → ${classLabels[bestFrameClass]} '
-        '(${(bestFrameConfidence * 100).toStringAsFixed(1)}%)');
+    print(
+      'Best single frame: #$bestFrameIndex → ${classLabels[bestFrameClass]} '
+      '(${(bestFrameConfidence * 100).toStringAsFixed(1)}%)',
+    );
 
     Map<String, dynamic> feedInfo = _getFeedStageInfo(predictedSize);
 
@@ -540,7 +1172,11 @@ static const List<double> classSizes = [
           classLabels[i]: {
             'votes': voteCounts[i],
             'avgConfidence': voteCounts[i] > 0
-                ? double.parse(((confidenceSums[i] / voteCounts[i]) * 100).toStringAsFixed(1))
+                ? double.parse(
+                    ((confidenceSums[i] / voteCounts[i]) * 100).toStringAsFixed(
+                      1,
+                    ),
+                  )
                 : 0.0,
           },
       },

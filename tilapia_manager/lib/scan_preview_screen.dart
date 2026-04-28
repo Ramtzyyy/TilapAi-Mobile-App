@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'dart:io';
 import 'dart:typed_data';
@@ -647,98 +648,157 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
   }
 
   Widget _buildLowConfidenceView() {
-    return Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Container(
-          padding: const EdgeInsets.all(30),
-          decoration: BoxDecoration(
-            color: Colors.orange.withOpacity(0.1),
-            shape: BoxShape.circle,
-          ),
-          child: const Icon(
-            Icons.blur_on,
-            color: Colors.orange,
-            size: 60,
-          ),
-        ),
-        const SizedBox(height: 30),
-        const Text(
-          'Uncertain Classification',
-          style: TextStyle(
-            fontSize: 24,
-            fontWeight: FontWeight.bold,
-            color: Color(0xFF1A1A1A),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 40),
-          child: Text(
-            'Confidence is below the acceptance threshold.\nPlease recapture with clearer framing and lighting.',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 15,
-              color: Colors.grey[600],
-              height: 1.5,
+    final ambientLuma = (_analysisResults['ambientLuma'] as num?)?.toDouble();
+    final uncertaintyReason =
+      (_analysisResults['uncertaintyReason'] ?? '').toString();
+    final topGap = (_analysisResults['topGap'] as num?)?.toDouble();
+    final isLowLight = uncertaintyReason ==
+        'very_low_light_and_weak_class_separation' ||
+      (ambientLuma != null && ambientLuma < 78);
+
+    final guidanceText = isLowLight
+      ? 'Low lighting was detected. The fish details are hard to separate from the background.\nUse brighter light and keep the fish filling more of the frame.'
+      : (topGap != null && topGap < 0.10)
+        ? 'The model saw multiple similar stage candidates for this image.\nTry recapturing closer with one fish centered and less glare.'
+        : 'Confidence is below the acceptance threshold.\nPlease recapture with clearer framing and lighting.';
+
+    final tipText = isLowLight
+      ? 'Tip: Turn on flash or move to brighter light, then keep the fish centered and steady.'
+      : 'Tip: Hold your device steady and keep one fish centered for better results.';
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: constraints.maxHeight - 32,
             ),
-          ),
-        ),
-        const SizedBox(height: 16),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 40),
-          child: Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: const Color(0xFFFFF3E0),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: Colors.orange.withOpacity(0.3),
-              ),
-            ),
-            child: Row(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const Icon(
-                  Icons.lightbulb_outline,
-                  color: Colors.orange,
-                  size: 24,
+                Container(
+                  padding: const EdgeInsets.all(30),
+                  decoration: BoxDecoration(
+                    color: Colors.orange.withOpacity(0.1),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.blur_on,
+                    color: Colors.orange,
+                    size: 60,
+                  ),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
+                const SizedBox(height: 30),
+                const Text(
+                  'Uncertain Classification',
+                  style: TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF1A1A1A),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 40),
                   child: Text(
-                    'Tip: Hold your device steady when capturing for better results.',
+                    guidanceText,
+                    textAlign: TextAlign.center,
                     style: TextStyle(
-                      fontSize: 14,
-                      color: Colors.orange[800],
-                      height: 1.4,
+                      fontSize: 15,
+                      color: Colors.grey[600],
+                      height: 1.5,
+                    ),
+                  ),
+                ),
+                if (isLowLight) ...[
+                  const SizedBox(height: 14),
+                  Container(
+                    margin: const EdgeInsets.symmetric(horizontal: 40),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFE0B2),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.dark_mode, size: 16, color: Colors.orange),
+                        SizedBox(width: 8),
+                        Text(
+                          'Low lighting detected',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFFE65100),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 16),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 40),
+                  child: Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFF3E0),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: Colors.orange.withOpacity(0.3),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.lightbulb_outline,
+                          color: Colors.orange,
+                          size: 24,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            tipText,
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: Colors.orange[800],
+                              height: 1.4,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 30),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 40),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      onPressed: _retakeScan,
+                      icon: const Icon(Icons.camera_alt),
+                      label: const Text('Re-capture'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.orange,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
                     ),
                   ),
                 ),
               ],
             ),
           ),
-        ),
-        const SizedBox(height: 30),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 40),
-          child: SizedBox(
-            width: double.infinity,
-            child: ElevatedButton.icon(
-              onPressed: _retakeScan,
-              icon: const Icon(Icons.camera_alt),
-              label: const Text('Re-capture'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.orange,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ],
+        );
+      },
     );
   }
 
@@ -1040,6 +1100,11 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
 
           const SizedBox(height: 24),
 
+          if (kDebugMode) ...[
+            _buildClassifierDiagnosticsCard(),
+            const SizedBox(height: 24),
+          ],
+
           // Additional Tips
           Container(
             padding: const EdgeInsets.all(20),
@@ -1150,6 +1215,52 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
           ),
           
           const SizedBox(height: 20),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildClassifierDiagnosticsCard() {
+    String readValue(String key, {String fallback = '-'}) {
+      final value = _analysisResults[key];
+      if (value == null) return fallback;
+      return value.toString();
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8F5FF),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFD8CCF2)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Classifier Diagnostics (Debug)',
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF3B2E5A),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'class=${readValue('detectedClass')} confidence=${readValue('confidence')}% override=${readValue('overrideRule')}',
+            style: const TextStyle(fontSize: 12, color: Color(0xFF4A3E68)),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'luma=${readValue('ambientLuma')} topGap=${readValue('topGap')} lenRatio=${readValue('fishLengthRatio')} areaRatio=${readValue('fishAreaRatio')}',
+            style: const TextStyle(fontSize: 12, color: Color(0xFF4A3E68)),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'booster=${(_analysisResults['allScores'] as List?)?.isNotEmpty == true ? (_analysisResults['allScores'] as List)[0] : '-'} fry=${(_analysisResults['allScores'] as List?)?.length != null && (_analysisResults['allScores'] as List).length > 2 ? (_analysisResults['allScores'] as List)[2] : '-'}',
+            style: const TextStyle(fontSize: 12, color: Color(0xFF4A3E68)),
+          ),
         ],
       ),
     );

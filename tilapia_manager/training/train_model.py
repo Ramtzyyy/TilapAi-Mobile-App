@@ -17,6 +17,9 @@ FINE_TUNE_EPOCHS = 20             # fine-tuning epochs
 MODEL_NAME = "tilapia"
 HOLDOUT_SPLIT = 0.2               # 20% holdout, later split into val + test
 VAL_FRACTION_OF_HOLDOUT = 0.5     # 10% val + 10% test from full dataset
+AUG_ZOOM_FACTOR = (-0.65, 0.35)   # emphasize zoom-out (tiny fish) + zoom-in (close fish)
+AUG_BRIGHTNESS_FACTOR = (-0.5, 0.5)  # darker and brighter scenes
+AUG_CONTRAST_FACTOR = 0.4
 
 # ========== 1. LOAD DATASET ==========
 print("Loading dataset...")
@@ -90,13 +93,21 @@ test_ds = test_ds.cache().prefetch(buffer_size=AUTOTUNE)
 # ========== 2. BUILD MODEL (EfficientNetB0) ==========
 print("Building model...")
 
-# Data augmentation (aggressive: flip, rotate, brightness, darkness, contrast, zoom)
+# Data augmentation tuned for look-alike stages (e.g., Fry vs Booster):
+# stronger scale variation and wider lighting variation.
 data_augmentation = keras.Sequential([
     layers.RandomFlip("horizontal_and_vertical"),
     layers.RandomRotation(0.5),
-    layers.RandomZoom((-0.5, 0.5)),       # zoom in/out up to 50% (simulates distance)
-    layers.RandomBrightness((-0.4, 0.4)), # both darker and brighter
-    layers.RandomContrast(0.3),
+    layers.RandomZoom(
+        height_factor=AUG_ZOOM_FACTOR,
+        width_factor=AUG_ZOOM_FACTOR,
+        fill_mode="reflect",
+    ),
+    layers.RandomBrightness(
+        factor=AUG_BRIGHTNESS_FACTOR,
+        value_range=(0, 255),
+    ),
+    layers.RandomContrast(AUG_CONTRAST_FACTOR),
     layers.RandomTranslation(0.15, 0.15), # shift fish position in frame
 ])
 
@@ -309,6 +320,11 @@ metadata = {
         "epochs": EPOCHS,
         "fine_tune_epochs": FINE_TUNE_EPOCHS,
         "base_model": "EfficientNetB0",
+        "augmentation": {
+            "zoom_factor": list(AUG_ZOOM_FACTOR),
+            "brightness_factor": list(AUG_BRIGHTNESS_FACTOR),
+            "contrast_factor": AUG_CONTRAST_FACTOR,
+        },
         "class_weights": {name: float(class_weights_array[i]) for i, name in enumerate(class_names)},
     },
     "evaluation": {

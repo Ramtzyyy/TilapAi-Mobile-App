@@ -26,10 +26,9 @@ service cloud.firestore {
       }
     }
 
-    // Client-side Groq key access (free-tier setup).
-    // Warning: any signed-in user can read this key.
+    // Keep server-side AI config private.
     match /config/groq {
-      allow read: if isSignedIn();
+      allow read: if false;
       allow write: if false;
     }
 

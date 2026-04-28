@@ -23,13 +23,6 @@ class _PondManagementScreenState extends State<PondManagementScreen> {
   int _recommendedMinFish(double areaSqm) => (areaSqm * _minFishPerSqm).round();
   int _recommendedMaxFish(double areaSqm) => (areaSqm * _maxFishPerSqm).round();
 
-  bool _isNearHarvest(Pond pond) {
-    final scan = pond.latestScan;
-    if (scan == null) return false;
-    final stage = scan.stage.toLowerCase();
-    return scan.stageNumber >= 4 || stage == 'grower' || stage == 'finisher';
-  }
-
   double? _parseArea(String raw) {
     final normalized = raw.trim().replaceAll(',', '.');
     return double.tryParse(normalized);
@@ -89,10 +82,7 @@ class _PondManagementScreenState extends State<PondManagementScreen> {
                 ),
               ),
               const SizedBox(width: 12),
-              const Text(
-                'Add New Pond',
-                style: TextStyle(fontSize: 18),
-              ),
+              const Text('Add New Pond', style: TextStyle(fontSize: 18)),
             ],
           ),
           content: SingleChildScrollView(
@@ -120,15 +110,25 @@ class _PondManagementScreenState extends State<PondManagementScreen> {
                 const SizedBox(height: 16),
                 TextField(
                   controller: areaController,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
                   inputFormatters: [
-                    FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
+                    FilteringTextInputFormatter.allow(
+                      RegExp(r'^\d*\.?\d{0,2}'),
+                    ),
                   ],
                   onChanged: (value) {
                     setDialogState(() {
                       areaSqm = _parseArea(value);
-                      if (areaSqm != null && areaSqm! > 0 && fishCountController.text.trim().isEmpty) {
-                        final suggested = ((_recommendedMinFish(areaSqm!) + _recommendedMaxFish(areaSqm!)) / 2).round();
+                      if (areaSqm != null &&
+                          areaSqm! > 0 &&
+                          fishCountController.text.trim().isEmpty) {
+                        final suggested =
+                            ((_recommendedMinFish(areaSqm!) +
+                                        _recommendedMaxFish(areaSqm!)) /
+                                    2)
+                                .round();
                         fishCountController.text = suggested.toString();
                       }
                     });
@@ -193,7 +193,10 @@ class _PondManagementScreenState extends State<PondManagementScreen> {
                 const SizedBox(height: 16),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.calendar_today, color: Color(0xFF0066CC)),
+                  leading: const Icon(
+                    Icons.calendar_today,
+                    color: Color(0xFF0066CC),
+                  ),
                   title: const Text('Stocked Date'),
                   subtitle: Text(
                     '${selectedDate.month}/${selectedDate.day}/${selectedDate.year}',
@@ -233,7 +236,9 @@ class _PondManagementScreenState extends State<PondManagementScreen> {
                 final parsedArea = _parseArea(areaController.text);
                 if (parsedArea == null || parsedArea <= 0) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Please enter a valid pond area in sqm')),
+                    const SnackBar(
+                      content: Text('Please enter a valid pond area in sqm'),
+                    ),
                   );
                   return;
                 }
@@ -263,7 +268,12 @@ class _PondManagementScreenState extends State<PondManagementScreen> {
     }
   }
 
-  Future<void> _addPond(String name, double pondAreaSqm, int fishCount, DateTime stockedDate) async {
+  Future<void> _addPond(
+    String name,
+    double pondAreaSqm,
+    int fishCount,
+    DateTime stockedDate,
+  ) async {
     try {
       final uid = FirebaseAuth.instance.currentUser?.uid;
       if (uid == null) return;
@@ -335,7 +345,7 @@ class _PondManagementScreenState extends State<PondManagementScreen> {
       final uid = FirebaseAuth.instance.currentUser?.uid;
       if (uid == null) return;
 
-        await _pondRepository.deletePond(uid: uid, pondId: pondId);
+      await _pondRepository.deletePond(uid: uid, pondId: pondId);
 
       setState(() {
         _ponds.removeAt(index);
@@ -361,9 +371,7 @@ class _PondManagementScreenState extends State<PondManagementScreen> {
   Future<void> _navigateToPondDetail(String pondId) async {
     await Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (context) => PondDetailScreen(pondId: pondId),
-      ),
+      MaterialPageRoute(builder: (context) => PondDetailScreen(pondId: pondId)),
     );
     _loadPonds(); // Refresh after returning
   }
@@ -391,43 +399,36 @@ class _PondManagementScreenState extends State<PondManagementScreen> {
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
           : _ponds.isEmpty
-              ? Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        Icons.water,
-                        size: 80,
-                        color: Colors.grey[300],
-                      ),
-                      const SizedBox(height: 16),
-                      Text(
-                        'No ponds yet',
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.grey[600],
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'Tap + to add your first pond',
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: Colors.grey[500],
-                        ),
-                      ),
-                    ],
+          ? Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.water, size: 80, color: Colors.grey[300]),
+                  const SizedBox(height: 16),
+                  Text(
+                    'No ponds yet',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.grey[600],
+                    ),
                   ),
-                )
-              : ListView.builder(
-                  padding: const EdgeInsets.all(20),
-                  itemCount: _ponds.length,
-                  itemBuilder: (context, index) {
-                    final pond = _ponds[index];
-                    return _buildPondCard(pond, index);
-                  },
-                ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Tap + to add your first pond',
+                    style: TextStyle(fontSize: 14, color: Colors.grey[500]),
+                  ),
+                ],
+              ),
+            )
+          : ListView.builder(
+              padding: const EdgeInsets.all(20),
+              itemCount: _ponds.length,
+              itemBuilder: (context, index) {
+                final pond = _ponds[index];
+                return _buildPondCard(pond, index);
+              },
+            ),
       floatingActionButton: _ponds.isEmpty
           ? null
           : FloatingActionButton.extended(
@@ -444,12 +445,7 @@ class _PondManagementScreenState extends State<PondManagementScreen> {
     final stockedStr = sDate != null
         ? '${sDate.month}/${sDate.day}/${sDate.year}'
         : 'Not set';
-    final area = pond.pondAreaSqm;
-    final areaLabel = area != null ? '${area.toStringAsFixed(1)} sqm' : 'Not set';
-    final capacityLabel = area != null
-      ? '${_recommendedMinFish(area)}-${_recommendedMaxFish(area)} fish'
-      : 'N/A';
-    final nearHarvest = _isNearHarvest(pond);
+    final hDate = pond.harvestDate;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -465,18 +461,17 @@ class _PondManagementScreenState extends State<PondManagementScreen> {
         ],
       ),
       child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 20,
+          vertical: 12,
+        ),
         leading: Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
             color: const Color(0xFFE0F7FA),
             borderRadius: BorderRadius.circular(12),
           ),
-          child: const Icon(
-            Icons.water,
-            color: Color(0xFF00B4D8),
-            size: 28,
-          ),
+          child: const Icon(Icons.water, color: Color(0xFF00B4D8), size: 28),
         ),
         title: Text(
           pond.name,
@@ -499,36 +494,25 @@ class _PondManagementScreenState extends State<PondManagementScreen> {
               ),
             ),
             Text(
-              'Area: $areaLabel | Capacity: $capacityLabel',
-              style: TextStyle(
-                fontSize: 12,
-                color: Colors.grey[500],
-              ),
-            ),
-            Text(
               'Stocked: $stockedStr',
-              style: TextStyle(
-                fontSize: 12,
-                color: Colors.grey[500],
-              ),
+              style: TextStyle(fontSize: 12, color: Colors.grey[500]),
             ),
-            Text(
-              nearHarvest
-                  ? 'Harvest status: Near harvest (based on latest stage)'
-                  : 'Harvest status: Not near harvest yet',
-              style: TextStyle(
-                fontSize: 12,
-                color: nearHarvest ? const Color(0xFF2E7D32) : Colors.grey[500],
-                fontWeight: nearHarvest ? FontWeight.w600 : FontWeight.normal,
+            if (hDate != null)
+              Text(
+                'Harvest: ${hDate.month}/${hDate.day}/${hDate.year}',
+                style: TextStyle(fontSize: 12, color: Colors.grey[500]),
               ),
-            ),
           ],
         ),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             IconButton(
-              icon: const Icon(Icons.delete_outline, color: Colors.red, size: 22),
+              icon: const Icon(
+                Icons.delete_outline,
+                color: Colors.red,
+                size: 22,
+              ),
               onPressed: () => _deletePond(pond.id!, index),
             ),
             const Icon(Icons.chevron_right, color: Colors.grey),

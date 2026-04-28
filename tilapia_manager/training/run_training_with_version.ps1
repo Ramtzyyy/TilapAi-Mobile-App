@@ -54,8 +54,15 @@ try {
     $versionedModel = Join-Path $archiveDir ("tilapia_{0}.tflite" -f $VersionTag)
     $versionedMetadata = Join-Path $archiveDir ("tilapia_metadata_{0}.json" -f $VersionTag)
 
-    Copy-Item -Path $latestModel -Destination $versionedModel -Force
-    Copy-Item -Path $latestMetadata -Destination $versionedMetadata -Force
+    if (Test-Path $versionedModel) {
+        throw "Versioned model already exists for tag '$VersionTag': $versionedModel"
+    }
+    if (Test-Path $versionedMetadata) {
+        throw "Versioned metadata already exists for tag '$VersionTag': $versionedMetadata"
+    }
+
+    Copy-Item -Path $latestModel -Destination $versionedModel
+    Copy-Item -Path $latestMetadata -Destination $versionedMetadata
 
     Write-Host "Training complete."
     Write-Host "Latest model: $latestModel"

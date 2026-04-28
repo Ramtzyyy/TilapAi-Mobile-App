@@ -118,3 +118,14 @@ test('cross-user access to nested docs is denied', async () => {
   await assertFails(getDoc(doc(bobDb, 'users/alice/ponds/p1/scans/s1')));
   await assertFails(getDoc(doc(bobDb, 'users/alice/ponds/p1/harvests/h1')));
 });
+
+test('signed-in user cannot read config/groq', async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), 'config/groq'), {
+      api_key: 'gsk_demo',
+    });
+  });
+
+  const aliceDb = userDb('alice');
+  await assertFails(getDoc(doc(aliceDb, 'config/groq')));
+});

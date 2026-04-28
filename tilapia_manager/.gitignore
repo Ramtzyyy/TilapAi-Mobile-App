@@ -77,3 +77,27 @@ functions/.env
 # Sensitive config files
 *.env
 .env*
+
+# Python training environment
+training/.venv-train/
+training/.venv*/
+__pycache__/
+*.egg-info/
+dist/
+
+# TFLite model binaries & versioned metadata
+assets/model/*.tflite
+assets/model/archive/
+assets/model/tilapia_metadata_v*.json
+
+# Keep the canonical model metadata
+!assets/model/tilapia_metadata.json
+
+# Android signing
+android/key.properties
+*.keystore
+*.jks
+
+# Generated app icons (the mipmap folders)
+android/app/src/main/res/mipmap-*/
+ios/Runner/Assets.xcassets/AppIcon.appiconset/
