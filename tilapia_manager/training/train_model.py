@@ -128,7 +128,7 @@ x = keras.applications.efficientnet.preprocess_input(x)
 x = base_model(x, training=False)
 x = layers.GlobalAveragePooling2D()(x)
 x = layers.Dropout(0.3)(x)
-outputs = layers.Dense(5, activation="softmax")(x)  # 5 classes
+outputs = layers.Dense(len(class_names), activation="softmax")(x)
 
 model = keras.Model(inputs, outputs)
 

@@ -1,8 +1,8 @@
 {
   "model_name": "tilapia",
   "model_file": "tilapia.tflite",
-  "model_version": "20260422T171715Z",
-  "training_date_utc": "2026-04-22T17:17:15.476514+00:00",
+  "model_version": "20260430T084855Z",
+  "training_date_utc": "2026-04-30T08:48:55.184065+00:00",
   "dataset": {
     "path": "dataset",
     "holdout_split": 0.2,
@@ -16,14 +16,16 @@
       "Finisher",
       "Fry",
       "Grower",
-      "Starter"
+      "Starter",
+      "Unknown"
     ],
     "class_index_map": {
       "Booster": 0,
       "Finisher": 1,
       "Fry": 2,
       "Grower": 3,
-      "Starter": 4
+      "Starter": 4,
+      "Unknown": 5
     }
   },
   "input": {
@@ -38,19 +40,31 @@
     "epochs": 30,
     "fine_tune_epochs": 20,
     "base_model": "EfficientNetB0",
+    "augmentation": {
+      "zoom_factor": [
+        -0.65,
+        0.35
+      ],
+      "brightness_factor": [
+        -0.5,
+        0.5
+      ],
+      "contrast_factor": 0.4
+    },
     "class_weights": {
-      "Booster": 1.3100558659217878,
-      "Finisher": 1.404191616766467,
-      "Fry": 1.0492170022371365,
-      "Grower": 0.8375,
-      "Starter": 0.7260061919504643
+      "Booster": 1.5088454376163873,
+      "Finisher": 1.5981262327416172,
+      "Fry": 0.9893162393162394,
+      "Grower": 0.9460011675423234,
+      "Starter": 0.8246819338422392,
+      "Unknown": 0.6987925830099181
     }
   },
   "evaluation": {
-    "validation_accuracy": 0.9781249761581421,
-    "validation_loss": 0.08045400679111481,
-    "test_accuracy": 0.9624060392379761,
-    "test_loss": 0.10378269851207733
+    "validation_accuracy": 0.9711538553237915,
+    "validation_loss": 0.0834113210439682,
+    "test_accuracy": 0.9720812439918518,
+    "test_loss": 0.0848626047372818
   },
   "runtime_contract": {
     "classifier_scope": "tilapia_stage_5_class",

@@ -20,12 +20,7 @@ class TilapiaDetector {
   // Model input/output shapes
   static const int inputSize = 224;
   static const int numChannels = 3; // RGB
-  static const int numClasses = 5; // Fry, Booster, Starter, Grower, Finisher
   static const double confidenceThreshold = 60.0; // below this = low quality
-  static const int boosterClassIndex = 0;
-  static const int fryClassIndex = 2;
-  static const int growerClassIndex = 3;
-  static const int starterClassIndex = 4;
   static const double fryBoosterTieGap = 0.10;
   static const double fryBoosterMinFryScore = 0.22;
   static const double softFryBoosterGap = 0.16;
@@ -48,8 +43,8 @@ class TilapiaDetector {
   static const double calibratedBoosterConfidenceUpperBound = 0.90;
   static const double calibratedFryScoreFloor = 0.10;
 
-  // Class labels matching model output order
-  static const List<String> classLabels = [
+  // Fallback labels for legacy 5-class stage models.
+  static const List<String> _defaultClassLabels = [
     'Booster', // index 0 (alphabetical)
     'Finisher', // index 1
     'Fry', // index 2
@@ -57,13 +52,17 @@ class TilapiaDetector {
     'Starter', // index 4
   ];
 
-  static const List<double> classSizes = [
-    3.0, // Booster
-    25.0, // Finisher
-    1.0, // Fry
-    15.0, // Grower
-    7.0, // Starter
-  ];
+  static const Map<String, double> _representativeSizeByStage = {
+    'booster': 3.0,
+    'finisher': 25.0,
+    'fry': 1.0,
+    'grower': 15.0,
+    'starter': 7.0,
+  };
+
+  List<String> _classLabels = List<String>.from(_defaultClassLabels);
+
+  int get _numClasses => _classLabels.length;
 
   Future<Map<String, dynamic>?> _loadModelMetadata() async {
     if (_sharedModelMetadata != null) {
@@ -95,6 +94,46 @@ class TilapiaDetector {
     }
   }
 
+  Future<void> _syncRuntimeClassLabels() async {
+    final outputClasses = _outputClassCount();
+    final metadata = await _loadModelMetadata();
+    List<String>? metadataClassNames;
+    if (metadata != null) {
+      final version = metadata['model_version'];
+      final date = metadata['training_date_utc'];
+      final runtimeContract = metadata['runtime_contract'];
+      print('Model metadata loaded. version=$version date=$date');
+      final dataset = metadata['dataset'];
+      if (dataset is Map && dataset['class_names'] is List) {
+        metadataClassNames = (dataset['class_names'] as List)
+            .whereType<String>()
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty)
+            .toList();
+      }
+      if (runtimeContract is Map) {
+        final threshold = runtimeContract['confidence_threshold_percent'];
+        print('Metadata threshold: $threshold');
+      }
+    }
+
+    if (metadataClassNames != null &&
+        metadataClassNames.isNotEmpty &&
+        metadataClassNames.length == outputClasses) {
+      _classLabels = metadataClassNames;
+    } else if (_defaultClassLabels.length == outputClasses) {
+      _classLabels = List<String>.from(_defaultClassLabels);
+    } else if (outputClasses == _defaultClassLabels.length + 1) {
+      _classLabels = [..._defaultClassLabels, 'Unknown'];
+    } else {
+      _classLabels = List<String>.generate(
+        outputClasses,
+        (index) => 'Class_$index',
+      );
+    }
+    print('Runtime class labels: $_classLabels');
+  }
+
   /// Load the TFLite model
   Future<void> loadModel() async {
     if (_isModelLoaded && _interpreter != null) {
@@ -105,6 +144,7 @@ class TilapiaDetector {
       if (_sharedInterpreter != null) {
         _interpreter = _sharedInterpreter;
         _isModelLoaded = true;
+        await _syncRuntimeClassLabels();
         print('TFLite model reused from cache');
         return;
       }
@@ -120,18 +160,7 @@ class TilapiaDetector {
       print('TFLite model loaded successfully');
       print('Model input shape: ${_interpreter?.getInputTensors()}');
       print('Model output shape: ${_interpreter?.getOutputTensors()}');
-
-      final metadata = await _loadModelMetadata();
-      if (metadata != null) {
-        final version = metadata['model_version'];
-        final date = metadata['training_date_utc'];
-        final runtimeContract = metadata['runtime_contract'];
-        print('Model metadata loaded. version=$version date=$date');
-        if (runtimeContract is Map) {
-          final threshold = runtimeContract['confidence_threshold_percent'];
-          print('Metadata threshold: $threshold');
-        }
-      }
+      await _syncRuntimeClassLabels();
     } catch (e) {
       _sharedLoadFuture = null;
       print('Error loading TFLite model: $e');
@@ -142,6 +171,41 @@ class TilapiaDetector {
 
   /// Check if model is loaded
   bool get isModelLoaded => _isModelLoaded;
+
+  String _normalizeLabel(String value) {
+    return value.trim().toLowerCase().replaceAll('-', ' ');
+  }
+
+  int _classIndex(String label) {
+    final target = _normalizeLabel(label);
+    for (int i = 0; i < _classLabels.length; i++) {
+      if (_normalizeLabel(_classLabels[i]) == target) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  bool _isUnknownLikeLabel(String label) {
+    final normalized = _normalizeLabel(label);
+    return normalized == 'unknown' ||
+        normalized == 'non tilapia' ||
+        normalized == 'nontilapia' ||
+        normalized == 'not tilapia' ||
+        normalized == 'other';
+  }
+
+  double _representativeSizeForLabel(String label) {
+    return _representativeSizeByStage[_normalizeLabel(label)] ?? 0.0;
+  }
+
+  int _outputClassCount() {
+    final shape = _interpreter!.getOutputTensors().first.shape;
+    if (shape.isNotEmpty) {
+      return shape.last;
+    }
+    return _numClasses;
+  }
 
   /// Preprocess image for model input (EfficientNet preprocessing)
   List<List<List<List<double>>>> _preprocessImage(
@@ -248,7 +312,8 @@ class TilapiaDetector {
       final List<double> baseCropScales = closeFishProfile
           ? const [1.0]
           : (tinyFishProfile ? const [1.0, 0.92, 0.85] : const [1.0, 0.95]);
-      final bool includeCornerCropsForZoom = tinyFishProfile && !closeFishProfile;
+      final bool includeCornerCropsForZoom =
+          tinyFishProfile && !closeFishProfile;
 
       // Small-object robustness: average predictions across rotations and
       // light zoom crops to reduce Fry/Booster flip-flopping.
@@ -278,7 +343,7 @@ class TilapiaDetector {
           enhancedClassification['scores'] as List<double>,
         );
         final blendedScores = List<double>.generate(
-          numClasses,
+          _numClasses,
           (i) => (baseScores[i] * 0.4) + (enhancedScores[i] * 0.6),
         );
         classification = _buildClassificationFromScores(blendedScores);
@@ -308,7 +373,7 @@ class TilapiaDetector {
           focusWeight = 0.20;
         }
         final mergedScores = List<double>.generate(
-          numClasses,
+          _numClasses,
           (i) =>
               (baseScores[i] * (1 - focusWeight)) +
               (focusedScores[i] * focusWeight),
@@ -320,9 +385,20 @@ class TilapiaDetector {
         classification['scores'] as List<double>,
       );
       final List<double> rawScores = List<double>.from(scores);
-      final double rawFryScore = rawScores[fryClassIndex];
-      final double rawBoosterScore = rawScores[boosterClassIndex];
-      final double rawStarterScore = rawScores[starterClassIndex];
+      final boosterClassIndex = _classIndex('Booster');
+      final fryClassIndex = _classIndex('Fry');
+      final growerClassIndex = _classIndex('Grower');
+      final starterClassIndex = _classIndex('Starter');
+      final unknownClassIndex = _classIndex('Unknown');
+      final double rawFryScore = fryClassIndex >= 0
+          ? rawScores[fryClassIndex]
+          : 0.0;
+      final double rawBoosterScore = boosterClassIndex >= 0
+          ? rawScores[boosterClassIndex]
+          : 0.0;
+      final double rawStarterScore = starterClassIndex >= 0
+          ? rawScores[starterClassIndex]
+          : 0.0;
       int detectedClass = classification['classIndex'] as int;
       double maxScore = classification['confidence'] as double;
       final double originalTopScore = maxScore;
@@ -333,7 +409,9 @@ class TilapiaDetector {
 
       // If Booster and Fry are very close, favor Fry slightly to improve
       // small-fish recall in borderline cases.
-      if (detectedClass == boosterClassIndex &&
+      if (boosterClassIndex >= 0 &&
+          fryClassIndex >= 0 &&
+          detectedClass == boosterClassIndex &&
           secondClass == fryClassIndex &&
           topGap <= fryBoosterTieGap &&
           secondScore >= fryBoosterMinFryScore) {
@@ -345,6 +423,8 @@ class TilapiaDetector {
       // Under low light, booster/fry boundaries are noisy. Prefer Fry when
       // the two classes are close to avoid systematic Booster bias.
       if (ambientLuma < lowLightLumaThreshold &&
+          boosterClassIndex >= 0 &&
+          fryClassIndex >= 0 &&
           detectedClass == boosterClassIndex &&
           secondClass == fryClassIndex &&
           topGap <= 0.14) {
@@ -357,10 +437,14 @@ class TilapiaDetector {
       // additional evidence (dim scene or focused crop prefers Fry).
       final bool focusedSuggestsFry =
           focusedScoresForDecision != null &&
+          boosterClassIndex >= 0 &&
+          fryClassIndex >= 0 &&
           (focusedScoresForDecision[fryClassIndex] -
                   focusedScoresForDecision[boosterClassIndex]) >=
               focusedFryBoosterMargin;
-      if (detectedClass == boosterClassIndex &&
+      if (boosterClassIndex >= 0 &&
+          fryClassIndex >= 0 &&
+          detectedClass == boosterClassIndex &&
           secondClass == fryClassIndex &&
           topGap <= softFryBoosterGap &&
           secondScore >= softFryBoosterMinFryScore &&
@@ -375,7 +459,9 @@ class TilapiaDetector {
           lengthRatio <= fryLengthRatioUpperBound &&
           areaRatio <= fryAreaRatioUpperBound;
 
-      if (detectedClass == boosterClassIndex &&
+      if (boosterClassIndex >= 0 &&
+          fryClassIndex >= 0 &&
+          detectedClass == boosterClassIndex &&
           morphologySuggestsFry &&
           rawFryScore >= minimumFryScoreForOverride &&
           (topGap < 0.55 || maxScore < 0.985)) {
@@ -388,7 +474,10 @@ class TilapiaDetector {
           hasValidMorphology &&
           lengthRatio <= forcedFryLengthRatioUpperBound &&
           areaRatio <= forcedFryAreaRatioUpperBound;
-      if (detectedClass == boosterClassIndex && morphologyStronglySuggestsFry) {
+      if (boosterClassIndex >= 0 &&
+          fryClassIndex >= 0 &&
+          detectedClass == boosterClassIndex &&
+          morphologyStronglySuggestsFry) {
         detectedClass = fryClassIndex;
         maxScore = rawFryScore;
         overrideRule = 'morphology_strong_fry';
@@ -400,7 +489,9 @@ class TilapiaDetector {
           hasValidMorphology &&
           lengthRatio <= calibratedFryLengthRatioUpperBound &&
           areaRatio <= calibratedFryAreaRatioUpperBound;
-      if (detectedClass == boosterClassIndex &&
+      if (boosterClassIndex >= 0 &&
+          fryClassIndex >= 0 &&
+          detectedClass == boosterClassIndex &&
           morphologyCalibratedFry &&
           maxScore <= calibratedBoosterConfidenceUpperBound &&
           rawFryScore >= calibratedFryScoreFloor) {
@@ -411,7 +502,9 @@ class TilapiaDetector {
 
       // If focused tiny-object crop strongly favors Fry, use it as a final
       // disambiguation signal against Booster.
-      if (detectedClass == boosterClassIndex &&
+      if (boosterClassIndex >= 0 &&
+          fryClassIndex >= 0 &&
+          detectedClass == boosterClassIndex &&
           focusedSuggestsFry &&
           rawFryScore >= softFryBoosterMinFryScore) {
         detectedClass = fryClassIndex;
@@ -427,7 +520,9 @@ class TilapiaDetector {
           lengthRatio > tinyFishLengthRatioUpperBound &&
           lengthRatio <= 0.34 &&
           areaRatio <= 0.08;
-      if (detectedClass == boosterClassIndex &&
+      if (boosterClassIndex >= 0 &&
+          fryClassIndex >= 0 &&
+          detectedClass == boosterClassIndex &&
           normalDistanceFryProfile &&
           rawFryScore >= 0.25 &&
           rawBoosterScore < 0.80) {
@@ -437,6 +532,8 @@ class TilapiaDetector {
       }
 
       if (closeFishProfile &&
+          growerClassIndex >= 0 &&
+          starterClassIndex >= 0 &&
           detectedClass == growerClassIndex &&
           secondClass == starterClassIndex &&
           topGap <= 0.20 &&
@@ -447,8 +544,11 @@ class TilapiaDetector {
       }
 
       double confidence = maxScore * 100;
-      double predictedSize = classSizes[detectedClass];
-      String detectedLabel = classLabels[detectedClass];
+      final String detectedLabel = _classLabels[detectedClass];
+      final double predictedSize = _representativeSizeForLabel(detectedLabel);
+      final bool isExplicitUnknownClass =
+          (unknownClassIndex >= 0 && detectedClass == unknownClassIndex) ||
+          _isUnknownLikeLabel(detectedLabel);
 
       final bool acceptedByMorphologyOverride = overrideRule.startsWith(
         'morphology_',
@@ -482,10 +582,12 @@ class TilapiaDetector {
 
       final bool hasStrongSeparation = topGap >= relaxedTopGapThreshold;
       final bool acceptedByRelaxedFryRule =
+          fryClassIndex >= 0 &&
           detectedClass == fryClassIndex &&
           confidence >= relaxedFryConfidenceThreshold &&
           hasStrongSeparation;
       final bool acceptedByRelaxedGrowerRule =
+          growerClassIndex >= 0 &&
           detectedClass == growerClassIndex &&
           confidence >= relaxedGrowerConfidenceThreshold &&
           hasStrongSeparation;
@@ -502,6 +604,44 @@ class TilapiaDetector {
       final bool rejectForVeryLowLight =
           ambientLuma < veryLowLightLumaThreshold && topGap < 0.10;
 
+      if (isExplicitUnknownClass) {
+        return {
+          'isLowConfidence': true,
+          'confidence': double.parse(confidence.toStringAsFixed(1)),
+          'allScores': scores,
+          'topGap': double.parse(topGap.toStringAsFixed(4)),
+          'ambientLuma': double.parse(ambientLuma.toStringAsFixed(1)),
+          'fishLengthRatio': double.parse(lengthRatio.toStringAsFixed(4)),
+          'fishAreaRatio': double.parse(areaRatio.toStringAsFixed(4)),
+          'fishCenterXNorm': double.parse(fishCenterXNorm.toStringAsFixed(4)),
+          'fishCenterYNorm': double.parse(fishCenterYNorm.toStringAsFixed(4)),
+          'overrideRule': overrideRule,
+          'classifierScope': 'tilapia_stage_with_unknown_class',
+          'uncertaintyPolicy': 'reject_when_unknown_class_is_top_prediction',
+          'uncertaintyReason': 'explicit_non_tilapia_class_detected',
+          'detectedClass': detectedLabel,
+        };
+      }
+
+      if (predictedSize <= 0) {
+        return {
+          'isLowConfidence': true,
+          'confidence': double.parse(confidence.toStringAsFixed(1)),
+          'allScores': scores,
+          'topGap': double.parse(topGap.toStringAsFixed(4)),
+          'ambientLuma': double.parse(ambientLuma.toStringAsFixed(1)),
+          'fishLengthRatio': double.parse(lengthRatio.toStringAsFixed(4)),
+          'fishAreaRatio': double.parse(areaRatio.toStringAsFixed(4)),
+          'fishCenterXNorm': double.parse(fishCenterXNorm.toStringAsFixed(4)),
+          'fishCenterYNorm': double.parse(fishCenterYNorm.toStringAsFixed(4)),
+          'overrideRule': overrideRule,
+          'classifierScope': 'tilapia_stage_classifier_unmapped_labels',
+          'uncertaintyPolicy': 'reject_when_stage_label_is_unmapped',
+          'uncertaintyReason': 'unmapped_stage_label',
+          'detectedClass': detectedLabel,
+        };
+      }
+
       // Low confidence means uncertain classification for this stage model.
       if (!isAccepted || rejectForVeryLowLight) {
         return {
@@ -515,7 +655,9 @@ class TilapiaDetector {
           'fishCenterXNorm': double.parse(fishCenterXNorm.toStringAsFixed(4)),
           'fishCenterYNorm': double.parse(fishCenterYNorm.toStringAsFixed(4)),
           'overrideRule': overrideRule,
-          'classifierScope': 'tilapia_stage_5_class',
+          'classifierScope': unknownClassIndex >= 0
+              ? 'tilapia_stage_with_unknown_class'
+              : 'tilapia_stage_5_class',
           'uncertaintyPolicy':
               'accept_if_confidence_gte_${confidenceThreshold.toStringAsFixed(0)}_or_heuristic_fry_overrides_or_relaxed_fry_grower_with_gap_and_not_very_dark',
           'uncertaintyReason': rejectForVeryLowLight
@@ -534,14 +676,16 @@ class TilapiaDetector {
         'weightRangeG': feedInfo['weightRangeG'],
         'sizeMode': feedInfo['sizeMode'],
         'confidence': double.parse(confidence.toStringAsFixed(1)),
-        'classifierScope': 'tilapia_stage_5_class',
+        'classifierScope': unknownClassIndex >= 0
+            ? 'tilapia_stage_with_unknown_class'
+            : 'tilapia_stage_5_class',
         'uncertaintyPolicy':
             'accept_if_confidence_gte_${confidenceThreshold.toStringAsFixed(0)}_or_heuristic_fry_overrides_or_relaxed_fry_grower_with_gap',
         'acceptedByRule': acceptedByDefaultRule
             ? 'default'
             : (acceptedByMorphologyOverride ||
-                  acceptedByBoosterFryOverride ||
-                  acceptedByCloseUpGuard
+                      acceptedByBoosterFryOverride ||
+                      acceptedByCloseUpGuard
                   ? overrideRule
                   : (acceptedByRelaxedFryRule
                         ? 'relaxed_fry'
@@ -711,7 +855,7 @@ class TilapiaDetector {
       anchorY: anchorY,
       preserveFullBody: preserveFullBody,
     );
-    var output = List.filled(numClasses, 0.0).reshape([1, numClasses]);
+    var output = List.filled(_numClasses, 0.0).reshape([1, _numClasses]);
     _interpreter!.run(input, output);
 
     List<double> scores = List<double>.from(output[0]);
@@ -738,7 +882,7 @@ class TilapiaDetector {
     bool includeCornerCropsForZoom = false,
     bool preserveFullBody = false,
   }) {
-    final List<double> scoreSums = List<double>.filled(numClasses, 0);
+    final List<double> scoreSums = List<double>.filled(_numClasses, 0);
     int sampleCount = 0;
 
     for (final angle in rotationAngles) {
@@ -767,7 +911,7 @@ class TilapiaDetector {
           preserveFullBody: preserveFullBody,
         );
         final scores = List<double>.from(result['scores'] as List<double>);
-        for (int i = 0; i < numClasses; i++) {
+        for (int i = 0; i < _numClasses; i++) {
           scoreSums[i] += scores[i];
         }
         sampleCount++;
@@ -785,7 +929,7 @@ class TilapiaDetector {
             final cornerScores = List<double>.from(
               cornerResult['scores'] as List<double>,
             );
-            for (int i = 0; i < numClasses; i++) {
+            for (int i = 0; i < _numClasses; i++) {
               scoreSums[i] += cornerScores[i];
             }
             sampleCount++;
@@ -844,7 +988,7 @@ class TilapiaDetector {
     required double centerYNorm,
     required double cropScale,
   }) {
-    final List<double> scoreSums = List<double>.filled(numClasses, 0);
+    final List<double> scoreSums = List<double>.filled(_numClasses, 0);
     int sampleCount = 0;
 
     final scales = [cropScale, (cropScale * 0.94).clamp(0.40, 1.0)];
@@ -856,7 +1000,7 @@ class TilapiaDetector {
         anchorY: centerYNorm,
       );
       final scores = List<double>.from(result['scores'] as List<double>);
-      for (int i = 0; i < numClasses; i++) {
+      for (int i = 0; i < _numClasses; i++) {
         scoreSums[i] += scores[i];
       }
       sampleCount++;
@@ -1046,8 +1190,8 @@ class TilapiaDetector {
     }
 
     // Vote counters & confidence accumulators per class
-    List<int> voteCounts = List.filled(numClasses, 0);
-    List<double> confidenceSums = List.filled(numClasses, 0.0);
+    List<int> voteCounts = List.filled(_numClasses, 0);
+    List<double> confidenceSums = List.filled(_numClasses, 0.0);
     int totalAnalyzed = 0;
     int bestFrameIndex = 0;
     double bestFrameConfidence = 0.0;
@@ -1095,7 +1239,7 @@ class TilapiaDetector {
         }
 
         print(
-          'Frame $i: ${classLabels[classIdx]} (${(conf * 100).toStringAsFixed(1)}%)',
+          'Frame $i: ${_classLabels[classIdx]} (${(conf * 100).toStringAsFixed(1)}%)',
         );
       } catch (e) {
         print('Error analyzing frame $i: $e');
@@ -1114,7 +1258,7 @@ class TilapiaDetector {
         ? confidenceSums[0] / voteCounts[0]
         : 0;
 
-    for (int i = 1; i < numClasses; i++) {
+    for (int i = 1; i < _numClasses; i++) {
       double avgConf = voteCounts[i] > 0
           ? confidenceSums[i] / voteCounts[i]
           : 0;
@@ -1127,24 +1271,42 @@ class TilapiaDetector {
     }
 
     double confidence = maxAvgConf * 100;
-    double predictedSize = classSizes[winningClass];
-    String detectedLabel = classLabels[winningClass];
+    final String detectedLabel = _classLabels[winningClass];
+    final double predictedSize = _representativeSizeForLabel(detectedLabel);
+    final unknownClassIndex = _classIndex('Unknown');
+    final isExplicitUnknownClass =
+        (unknownClassIndex >= 0 && winningClass == unknownClassIndex) ||
+        _isUnknownLikeLabel(detectedLabel);
 
     print('--- Video Analysis Summary ---');
     print('Frames analyzed: $totalAnalyzed / ${framePaths.length}');
-    for (int i = 0; i < numClasses; i++) {
+    for (int i = 0; i < _numClasses; i++) {
       double avg = voteCounts[i] > 0
           ? (confidenceSums[i] / voteCounts[i]) * 100
           : 0;
       print(
-        '  ${classLabels[i]}: ${voteCounts[i]} votes, avg ${avg.toStringAsFixed(1)}%',
+        '  ${_classLabels[i]}: ${voteCounts[i]} votes, avg ${avg.toStringAsFixed(1)}%',
       );
     }
     print('Winner: $detectedLabel (${confidence.toStringAsFixed(1)}%)');
     print(
-      'Best single frame: #$bestFrameIndex → ${classLabels[bestFrameClass]} '
+      'Best single frame: #$bestFrameIndex → ${_classLabels[bestFrameClass]} '
       '(${(bestFrameConfidence * 100).toStringAsFixed(1)}%)',
     );
+
+    if (isExplicitUnknownClass || predictedSize <= 0) {
+      return {
+        'isLowConfidence': true,
+        'confidence': double.parse(confidence.toStringAsFixed(1)),
+        'detectedClass': detectedLabel,
+        'uncertaintyReason': isExplicitUnknownClass
+            ? 'explicit_non_tilapia_class_detected'
+            : 'unmapped_stage_label',
+        'framesAnalyzed': totalAnalyzed,
+        'totalFrames': framePaths.length,
+        'bestFramePath': framePaths[bestFrameIndex],
+      };
+    }
 
     Map<String, dynamic> feedInfo = _getFeedStageInfo(predictedSize);
 
@@ -1168,8 +1330,8 @@ class TilapiaDetector {
       'totalFrames': framePaths.length,
       'bestFramePath': framePaths[bestFrameIndex],
       'voteSummary': {
-        for (int i = 0; i < numClasses; i++)
-          classLabels[i]: {
+        for (int i = 0; i < _numClasses; i++)
+          _classLabels[i]: {
             'votes': voteCounts[i],
             'avgConfidence': voteCounts[i] > 0
                 ? double.parse(

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'dart:io';
 import 'dart:typed_data';
@@ -18,30 +17,30 @@ import 'package:image/image.dart' as img;
 
 class ScanPreviewScreen extends StatefulWidget {
   final String imagePath;
-  
-  const ScanPreviewScreen({
-    super.key,
-    required this.imagePath,
-  });
+
+  const ScanPreviewScreen({super.key, required this.imagePath});
 
   @override
   State<ScanPreviewScreen> createState() => _ScanPreviewScreenState();
 }
 
 class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
+  static const double _veryLowConfidenceUnknownThreshold = 60.0;
+
   bool _isAnalyzing = false;
   bool _showResults = false;
   bool _hasError = false;
   bool _isLowConfidence = false;
+  bool _isUnknownNonTilapia = false;
   bool _isAiExplanationLoading = false;
   bool _aiExplanationWasCached = false;
   String _errorMessage = '';
   String? _aiExplanationText;
   String? _aiExplanationError;
-  
+
   // AI Results from TFLite model
   Map<String, dynamic> _analysisResults = {};
-  
+
   // TFLite detector instance
   final TilapiaDetector _detector = TilapiaDetector();
   final ScanRepository _scanRepository = ScanRepository();
@@ -50,14 +49,15 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
 
   int _previewCacheWidth(BuildContext context) {
     final mediaQuery = MediaQuery.of(context);
-    final target = (mediaQuery.size.width * mediaQuery.devicePixelRatio).round();
+    final target = (mediaQuery.size.width * mediaQuery.devicePixelRatio)
+        .round();
     return target.clamp(720, 1600);
   }
 
   int _previewCacheHeight(BuildContext context) {
     final mediaQuery = MediaQuery.of(context);
-    final target =
-        (mediaQuery.size.height * mediaQuery.devicePixelRatio * 0.45).round();
+    final target = (mediaQuery.size.height * mediaQuery.devicePixelRatio * 0.45)
+        .round();
     return target.clamp(720, 1600);
   }
 
@@ -94,8 +94,9 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
 
       // Keep preview pixels bounded to reduce rendering decode pressure.
       const int maxLongEdge = 1400;
-      final int sourceLongEdge =
-          decoded.width > decoded.height ? decoded.width : decoded.height;
+      final int sourceLongEdge = decoded.width > decoded.height
+          ? decoded.width
+          : decoded.height;
 
       img.Image previewImage = decoded;
       if (sourceLongEdge > maxLongEdge) {
@@ -136,6 +137,9 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
     setState(() {
       _isAnalyzing = true;
       _hasError = false;
+      _isLowConfidence = false;
+      _isUnknownNonTilapia = false;
+      _showResults = false;
       _isAiExplanationLoading = false;
       _aiExplanationText = null;
       _aiExplanationError = null;
@@ -161,10 +165,21 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
       );
 
       if (results['isLowConfidence'] == true) {
+        final reason = (results['uncertaintyReason'] ?? '').toString().trim();
+        final unknownOrNonTilapia = _isVeryLowConfidenceResult(results);
         setState(() {
           _isAnalyzing = false;
           _isLowConfidence = true;
-          _analysisResults = results;
+          _isUnknownNonTilapia = unknownOrNonTilapia;
+          _analysisResults = {
+            ...results,
+            'isLowConfidence': true,
+            'uncertaintyReason': reason.isEmpty
+                ? (unknownOrNonTilapia
+                      ? 'possible_non_tilapia_very_low_confidence'
+                      : 'small_stage_gap_uncertain')
+                : reason,
+          };
         });
         return;
       }
@@ -173,6 +188,7 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
         _analysisResults = results;
         _isAnalyzing = false;
         _isLowConfidence = false;
+        _isUnknownNonTilapia = false;
         _showResults = true;
       });
 
@@ -184,7 +200,7 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
         _hasError = true;
         _errorMessage = 'Failed to analyze image. Please try again.';
       });
-      
+
       // Show error message
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -201,6 +217,13 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
     }
   }
 
+  bool _isVeryLowConfidenceResult(Map<String, dynamic> results) {
+    final confidence = (results['confidence'] as num?)?.toDouble() ?? 0;
+    final reason = (results['uncertaintyReason'] ?? '').toString();
+    return confidence < _veryLowConfidenceUnknownThreshold ||
+        reason == 'explicit_non_tilapia_class_detected';
+  }
+
   Future<void> _analyzeImage() async {
     // Rerun analysis (used for retry)
     await _initializeAndAnalyze();
@@ -208,7 +231,9 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
 
   String _buildFeedingAdvice() {
     final feedType = (_analysisResults['feedType'] ?? '').toString().trim();
-    final frequency = (_analysisResults['feedFrequency'] ?? '').toString().trim();
+    final frequency = (_analysisResults['feedFrequency'] ?? '')
+        .toString()
+        .trim();
 
     final List<String> segments = [];
     if (feedType.isNotEmpty) {
@@ -238,14 +263,20 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
 
   String _buildModelBasedExplanation({bool aiUnavailable = false}) {
     final stage = (_analysisResults['stage'] ?? 'Unknown').toString().trim();
-    final confidence = (_analysisResults['confidence'] as num?)?.toDouble() ?? 0;
+    final confidence =
+        (_analysisResults['confidence'] as num?)?.toDouble() ?? 0;
     final feedType = (_analysisResults['feedType'] ?? '').toString().trim();
-    final frequency = (_analysisResults['feedFrequency'] ?? '').toString().trim();
+    final frequency = (_analysisResults['feedFrequency'] ?? '')
+        .toString()
+        .trim();
     final sizeRange = (_analysisResults['sizeRangeCm'] ?? '').toString().trim();
-    final weightRange = (_analysisResults['weightRangeG'] ?? '').toString().trim();
+    final weightRange = (_analysisResults['weightRangeG'] ?? '')
+        .toString()
+        .trim();
     final nextStage = (_analysisResults['nextStage'] ?? '').toString().trim();
     final daysToNext = (_analysisResults['daysToNextStage'] as num?)?.toInt();
-    final recs = (_analysisResults['recommendations'] as List?)
+    final recs =
+        (_analysisResults['recommendations'] as List?)
             ?.whereType<String>()
             .map((e) => e.trim())
             .where((e) => e.isNotEmpty)
@@ -254,12 +285,16 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
 
     final lines = <String>[];
     if (aiUnavailable) {
-      lines.add('AI service is currently unavailable. Showing model-based guidance.');
+      lines.add(
+        'AI service is currently unavailable. Showing model-based guidance.',
+      );
       lines.add('');
     }
 
     lines.add('Here are key points from your scan result:');
-    lines.add('- Predicted stage: $stage (${confidence.toStringAsFixed(1)}% confidence).');
+    lines.add(
+      '- Predicted stage: $stage (${confidence.toStringAsFixed(1)}% confidence).',
+    );
     if (sizeRange.isNotEmpty || weightRange.isNotEmpty) {
       lines.add(
         '- Estimated range: ${sizeRange.isEmpty ? 'N/A' : sizeRange} and ${weightRange.isEmpty ? 'N/A' : weightRange}.',
@@ -271,10 +306,14 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
       );
     }
     if (nextStage.isNotEmpty && daysToNext != null && daysToNext > 0) {
-      lines.add('- Transition target: move to $nextStage in about $daysToNext days if growth stays consistent.');
+      lines.add(
+        '- Transition target: move to $nextStage in about $daysToNext days if growth stays consistent.',
+      );
     }
     if (confidence < 70) {
-      lines.add('- Confidence is moderate; run another scan with better lighting and a clearer fish view to confirm.');
+      lines.add(
+        '- Confidence is moderate; run another scan with better lighting and a clearer fish view to confirm.',
+      );
     }
     if (recs.isNotEmpty) {
       for (final rec in recs.take(2)) {
@@ -440,7 +479,8 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
         final appDir = await getApplicationDocumentsDirectory();
         final scanDir = Directory('${appDir.path}/scans/$uid');
         if (!await scanDir.exists()) await scanDir.create(recursive: true);
-        final localPath = '${scanDir.path}/${DateTime.now().millisecondsSinceEpoch}.jpg';
+        final localPath =
+            '${scanDir.path}/${DateTime.now().millisecondsSinceEpoch}.jpg';
         await imageFile.copy(localPath);
         imageUrl = localPath;
       } catch (e) {
@@ -475,11 +515,7 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
           ),
         );
 
-        Navigator.pushNamedAndRemoveUntil(
-          context,
-          '/home',
-          (route) => false,
-        );
+        Navigator.pushNamedAndRemoveUntil(context, '/home', (route) => false);
       }
     } catch (e) {
       debugPrint('Error saving results: $e');
@@ -496,7 +532,8 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
           await PendingScanQueue.enqueue(
             uid,
             PendingScanJob(
-              jobId: '${selectedPond['id']}-${DateTime.now().millisecondsSinceEpoch}-image',
+              jobId:
+                  '${selectedPond['id']}-${DateTime.now().millisecondsSinceEpoch}-image',
               pondId: selectedPond['id'] as String,
               pondName: (selectedPond['name'] as String?) ?? 'Unknown Pond',
               scanType: 'image',
@@ -633,12 +670,12 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
                 child: _hasError
                     ? _buildErrorView()
                     : _isLowConfidence
-                            ? _buildLowConfidenceView()
-                            : _isAnalyzing
-                                ? _buildAnalyzingView()
-                                : _showResults
-                                    ? _buildResultsView()
-                                    : const SizedBox(),
+                    ? _buildLowConfidenceView()
+                    : _isAnalyzing
+                    ? _buildAnalyzingView()
+                    : _showResults
+                    ? _buildResultsView()
+                    : const SizedBox(),
               ),
             ),
           ],
@@ -649,31 +686,24 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
 
   Widget _buildLowConfidenceView() {
     final ambientLuma = (_analysisResults['ambientLuma'] as num?)?.toDouble();
-    final uncertaintyReason =
-      (_analysisResults['uncertaintyReason'] ?? '').toString();
-    final topGap = (_analysisResults['topGap'] as num?)?.toDouble();
-    final isLowLight = uncertaintyReason ==
-        'very_low_light_and_weak_class_separation' ||
-      (ambientLuma != null && ambientLuma < 78);
+    final uncertaintyReason = (_analysisResults['uncertaintyReason'] ?? '')
+        .toString();
+    final possibleNonTilapia = _isUnknownNonTilapia;
 
-    final guidanceText = isLowLight
-      ? 'Low lighting was detected. The fish details are hard to separate from the background.\nUse brighter light and keep the fish filling more of the frame.'
-      : (topGap != null && topGap < 0.10)
-        ? 'The model saw multiple similar stage candidates for this image.\nTry recapturing closer with one fish centered and less glare.'
-        : 'Confidence is below the acceptance threshold.\nPlease recapture with clearer framing and lighting.';
+    final guidanceText = possibleNonTilapia
+        ? 'Very low confidence was detected, so this image is treated as unknown/non-tilapia.\nPlease re-capture a clear image of one tilapia before scanning again.'
+        : 'The model found only a small gap between stage candidates, so it cannot confidently determine the exact stage.\nPlease re-capture with one centered fish for a clearer result.';
 
-    final tipText = isLowLight
-      ? 'Tip: Turn on flash or move to brighter light, then keep the fish centered and steady.'
-      : 'Tip: Hold your device steady and keep one fish centered for better results.';
+    final tipText = possibleNonTilapia
+        ? 'Tip: Use a single tilapia in frame, avoid other objects, and keep the fish centered with good lighting.'
+        : 'Tip: Move closer, keep one fish in frame, and avoid blur or reflections.';
 
     return LayoutBuilder(
       builder: (context, constraints) {
         return SingleChildScrollView(
           padding: const EdgeInsets.symmetric(vertical: 16),
           child: ConstrainedBox(
-            constraints: BoxConstraints(
-              minHeight: constraints.maxHeight - 32,
-            ),
+            constraints: BoxConstraints(minHeight: constraints.maxHeight - 32),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
@@ -690,9 +720,11 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
                   ),
                 ),
                 const SizedBox(height: 30),
-                const Text(
-                  'Uncertain Classification',
-                  style: TextStyle(
+                Text(
+                  possibleNonTilapia
+                      ? 'Unknown / Non-Tilapia Detected'
+                      : 'Uncertain Classification',
+                  style: const TextStyle(
                     fontSize: 24,
                     fontWeight: FontWeight.bold,
                     color: Color(0xFF1A1A1A),
@@ -711,7 +743,10 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
                     ),
                   ),
                 ),
-                if (isLowLight) ...[
+                if (!possibleNonTilapia &&
+                    (uncertaintyReason ==
+                            'very_low_light_and_weak_class_separation' ||
+                        (ambientLuma != null && ambientLuma < 78))) ...[
                   const SizedBox(height: 14),
                   Container(
                     margin: const EdgeInsets.symmetric(horizontal: 40),
@@ -748,9 +783,7 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
                     decoration: BoxDecoration(
                       color: const Color(0xFFFFF3E0),
                       borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: Colors.orange.withOpacity(0.3),
-                      ),
+                      border: Border.all(color: Colors.orange.withOpacity(0.3)),
                     ),
                     child: Row(
                       children: [
@@ -782,7 +815,7 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
                     child: ElevatedButton.icon(
                       onPressed: _retakeScan,
                       icon: const Icon(Icons.camera_alt),
-                      label: const Text('Re-capture'),
+                      label: const Text('Re-capture Tilapia'),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: Colors.orange,
                         foregroundColor: Colors.white,
@@ -812,10 +845,7 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
             gradient: const LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
-              colors: [
-                Color(0xFF0066CC),
-                Color(0xFF00B4D8),
-              ],
+              colors: [Color(0xFF0066CC), Color(0xFF00B4D8)],
             ),
             shape: BoxShape.circle,
             boxShadow: [
@@ -848,11 +878,7 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
         const Text(
           'AI is classifying growth stage and deriving\nreference size/weight ranges',
           textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: 15,
-            color: Colors.grey,
-            height: 1.5,
-          ),
+          style: TextStyle(fontSize: 15, color: Colors.grey, height: 1.5),
         ),
       ],
     );
@@ -868,11 +894,7 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
             color: Colors.red.withOpacity(0.1),
             shape: BoxShape.circle,
           ),
-          child: const Icon(
-            Icons.error_outline,
-            color: Colors.red,
-            size: 60,
-          ),
+          child: const Icon(Icons.error_outline, color: Colors.red, size: 60),
         ),
         const SizedBox(height: 30),
         const Text(
@@ -954,10 +976,7 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
                 const SizedBox(height: 8),
                 Text(
                   '${_analysisResults['confidence']}% Confidence',
-                  style: TextStyle(
-                    fontSize: 15,
-                    color: Colors.grey[600],
-                  ),
+                  style: TextStyle(fontSize: 15, color: Colors.grey[600]),
                 ),
               ],
             ),
@@ -972,7 +991,10 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
                 child: _buildInfoCard(
                   icon: Icons.straighten,
                   label: 'Est. Size Range',
-                  value: (_analysisResults['sizeRangeCm'] ?? '${_analysisResults['size']} cm').toString(),
+                  value:
+                      (_analysisResults['sizeRangeCm'] ??
+                              '${_analysisResults['size']} cm')
+                          .toString(),
                   color: const Color(0xFF0066CC),
                 ),
               ),
@@ -1027,9 +1049,9 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
             value: _analysisResults['feedType'],
             color: const Color(0xFFFF6B35),
           ),
-          
+
           const SizedBox(height: 12),
-          
+
           _buildRecommendationCard(
             icon: Icons.schedule,
             title: 'Frequency',
@@ -1084,8 +1106,8 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
                   _isAiExplanationLoading
                       ? 'Generating practical explanation...'
                       : _aiExplanationText ??
-                          _aiExplanationError ??
-                          'AI explanation will appear here.',
+                            _aiExplanationError ??
+                            'AI explanation will appear here.',
                   style: TextStyle(
                     fontSize: 14,
                     height: 1.5,
@@ -1099,11 +1121,6 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
           ),
 
           const SizedBox(height: 24),
-
-          if (kDebugMode) ...[
-            _buildClassifierDiagnosticsCard(),
-            const SizedBox(height: 24),
-          ],
 
           // Additional Tips
           Container(
@@ -1137,7 +1154,9 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
                   ],
                 ),
                 const SizedBox(height: 12),
-                ...(_analysisResults['recommendations'] as List).map<Widget>((tip) {
+                ...(_analysisResults['recommendations'] as List).map<Widget>((
+                  tip,
+                ) {
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: Row(
@@ -1183,10 +1202,7 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
                   label: const Text('Retake'),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: const Color(0xFF0066CC),
-                    side: const BorderSide(
-                      color: Color(0xFF0066CC),
-                      width: 2,
-                    ),
+                    side: const BorderSide(color: Color(0xFF0066CC), width: 2),
                     padding: const EdgeInsets.symmetric(vertical: 16),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
@@ -1213,54 +1229,8 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
               ),
             ],
           ),
-          
+
           const SizedBox(height: 20),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildClassifierDiagnosticsCard() {
-    String readValue(String key, {String fallback = '-'}) {
-      final value = _analysisResults[key];
-      if (value == null) return fallback;
-      return value.toString();
-    }
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF8F5FF),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFD8CCF2)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'Classifier Diagnostics (Debug)',
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
-              color: Color(0xFF3B2E5A),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'class=${readValue('detectedClass')} confidence=${readValue('confidence')}% override=${readValue('overrideRule')}',
-            style: const TextStyle(fontSize: 12, color: Color(0xFF4A3E68)),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'luma=${readValue('ambientLuma')} topGap=${readValue('topGap')} lenRatio=${readValue('fishLengthRatio')} areaRatio=${readValue('fishAreaRatio')}',
-            style: const TextStyle(fontSize: 12, color: Color(0xFF4A3E68)),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'booster=${(_analysisResults['allScores'] as List?)?.isNotEmpty == true ? (_analysisResults['allScores'] as List)[0] : '-'} fry=${(_analysisResults['allScores'] as List?)?.length != null && (_analysisResults['allScores'] as List).length > 2 ? (_analysisResults['allScores'] as List)[2] : '-'}',
-            style: const TextStyle(fontSize: 12, color: Color(0xFF4A3E68)),
-          ),
         ],
       ),
     );
@@ -1277,10 +1247,7 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: color.withOpacity(0.3),
-          width: 2,
-        ),
+        border: Border.all(color: color.withOpacity(0.3), width: 2),
       ),
       child: Column(
         children: [
@@ -1302,13 +1269,7 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
             ),
           ),
           const SizedBox(height: 4),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 13,
-              color: Colors.grey[600],
-            ),
-          ),
+          Text(label, style: TextStyle(fontSize: 13, color: Colors.grey[600])),
         ],
       ),
     );
@@ -1325,9 +1286,7 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: Colors.grey[200]!,
-        ),
+        border: Border.all(color: Colors.grey[200]!),
       ),
       child: Row(
         children: [
