@@ -1,11 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
-enum CaptureProfile {
-  auto,
-  highQuality,
-  performance,
-}
+enum CaptureProfile { auto, highQuality, performance }
 
 class _CaptureSettings {
   final int imageQuality;
@@ -73,7 +69,7 @@ class _ScanScreenState extends State<ScanScreen> {
     setState(() {
       _selectedIndex = index;
     });
-    
+
     switch (index) {
       case 0:
         Navigator.pushReplacementNamed(context, '/home');
@@ -124,17 +120,11 @@ class _ScanScreenState extends State<ScanScreen> {
                     color: const Color(0xFFE3F2FD),
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: const Icon(
-                    Icons.camera_alt,
-                    color: Color(0xFF0066CC),
-                  ),
+                  child: const Icon(Icons.camera_alt, color: Color(0xFF0066CC)),
                 ),
                 title: const Text(
                   'Take Photo',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                  ),
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
                 ),
                 subtitle: const Text(
                   'Capture fish with camera',
@@ -160,10 +150,7 @@ class _ScanScreenState extends State<ScanScreen> {
                 ),
                 title: const Text(
                   'Choose from Gallery',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                  ),
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
                 ),
                 subtitle: const Text(
                   'Select existing photo',
@@ -182,17 +169,11 @@ class _ScanScreenState extends State<ScanScreen> {
                     color: const Color(0xFFFFF3E0),
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: const Icon(
-                    Icons.videocam,
-                    color: Color(0xFFFF6B35),
-                  ),
+                  child: const Icon(Icons.videocam, color: Color(0xFFFF6B35)),
                 ),
                 title: const Text(
                   'Record Video',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                  ),
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
                 ),
                 subtitle: const Text(
                   'Quick video for better analysis',
@@ -222,29 +203,27 @@ class _ScanScreenState extends State<ScanScreen> {
       );
 
       if (image != null) {
-        if (mounted) { // Navigate to pre     view/analysis screen
-          Navigator.pushNamed(
-            context,
-            '/scan-preview',
-            arguments: image.path,
-        );
-      }
+        if (mounted) {
+          // Navigate to pre     view/analysis screen
+          Navigator.pushNamed(context, '/scan-preview', arguments: image.path);
+        }
       }
     } catch (e) {
-      if (mounted) { // Add this
+      if (mounted) {
+        // Add this
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Error capturing image: $e'),
             backgroundColor: Colors.red,
             behavior: SnackBarBehavior.floating,
             shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
-        ),
-      ),
-    );
+              borderRadius: BorderRadius.circular(10),
+            ),
+          ),
+        );
+      }
+    }
   }
-}
-}
 
   Future<void> _captureVideo() async {
     try {
@@ -255,11 +234,7 @@ class _ScanScreenState extends State<ScanScreen> {
 
       if (video != null) {
         if (mounted) {
-          Navigator.pushNamed(
-            context,
-            '/video-preview',
-            arguments: video.path,
-          );
+          Navigator.pushNamed(context, '/video-preview', arguments: video.path);
         }
       }
     } catch (e) {
@@ -286,10 +261,7 @@ class _ScanScreenState extends State<ScanScreen> {
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.topRight,
-            colors: [
-              Color(0xFF0066CC),
-              Color(0xFF00B4D8),
-            ],
+            colors: [Color(0xFF0066CC), Color(0xFF00B4D8)],
           ),
         ),
         child: SafeArea(
@@ -325,7 +297,7 @@ class _ScanScreenState extends State<ScanScreen> {
                               ),
                               SizedBox(height: 2),
                               Text(
-                                'Predict growth stage, approximate size range, and feed plan',
+                                'Predict tilapia feed stage, approximate size range, and feed plan',
                                 style: TextStyle(
                                   color: Colors.white,
                                   fontSize: 15,
@@ -386,7 +358,9 @@ class _ScanScreenState extends State<ScanScreen> {
                                   shape: BoxShape.circle,
                                   boxShadow: [
                                     BoxShadow(
-                                      color: const Color(0xFF0066CC).withOpacity(0.3),
+                                      color: const Color(
+                                        0xFF0066CC,
+                                      ).withOpacity(0.3),
                                       blurRadius: 20,
                                       offset: const Offset(0, 10),
                                     ),
@@ -398,9 +372,9 @@ class _ScanScreenState extends State<ScanScreen> {
                                   color: Colors.white,
                                 ),
                               ),
-                              
+
                               const SizedBox(height: 30),
-                              
+
                               const Text(
                                 'Position Your Fish',
                                 style: TextStyle(
@@ -410,9 +384,9 @@ class _ScanScreenState extends State<ScanScreen> {
                                   letterSpacing: -0.5,
                                 ),
                               ),
-                              
+
                               const SizedBox(height: 12),
-                              
+
                               const Text(
                                 'Place fish in the frame and ensure\ngood lighting',
                                 textAlign: TextAlign.center,
@@ -422,9 +396,9 @@ class _ScanScreenState extends State<ScanScreen> {
                                   height: 1.5,
                                 ),
                               ),
-                              
+
                               const SizedBox(height: 30),
-                              
+
                               // Start Scan Button
                               SizedBox(
                                 width: double.infinity,
@@ -496,23 +470,37 @@ class _ScanScreenState extends State<ScanScreen> {
                                 children: [
                                   ChoiceChip(
                                     label: const Text('Auto'),
-                                    selected: _captureProfile == CaptureProfile.auto,
+                                    selected:
+                                        _captureProfile == CaptureProfile.auto,
                                     onSelected: (_) {
-                                      setState(() => _captureProfile = CaptureProfile.auto);
+                                      setState(
+                                        () => _captureProfile =
+                                            CaptureProfile.auto,
+                                      );
                                     },
                                   ),
                                   ChoiceChip(
                                     label: const Text('High quality'),
-                                    selected: _captureProfile == CaptureProfile.highQuality,
+                                    selected:
+                                        _captureProfile ==
+                                        CaptureProfile.highQuality,
                                     onSelected: (_) {
-                                      setState(() => _captureProfile = CaptureProfile.highQuality);
+                                      setState(
+                                        () => _captureProfile =
+                                            CaptureProfile.highQuality,
+                                      );
                                     },
                                   ),
                                   ChoiceChip(
                                     label: const Text('Performance'),
-                                    selected: _captureProfile == CaptureProfile.performance,
+                                    selected:
+                                        _captureProfile ==
+                                        CaptureProfile.performance,
                                     onSelected: (_) {
-                                      setState(() => _captureProfile = CaptureProfile.performance);
+                                      setState(
+                                        () => _captureProfile =
+                                            CaptureProfile.performance,
+                                      );
                                     },
                                   ),
                                 ],
@@ -576,9 +564,7 @@ class _ScanScreenState extends State<ScanScreen> {
                               _buildTipItem(
                                 '• Use natural daylight for best results',
                               ),
-                              _buildTipItem(
-                                '• Keep camera steady during scan',
-                              ),
+                              _buildTipItem('• Keep camera steady during scan'),
                               _buildTipItem(
                                 '• Position fish horizontally if possible',
                               ),
