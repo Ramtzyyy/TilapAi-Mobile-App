@@ -697,7 +697,7 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
 
     final guidanceText = possibleNonTilapia
         ? 'Very low confidence was detected, so this image is treated as unknown/non-tilapia.\nPlease re-capture a clear image of one tilapia before scanning again.'
-      : 'Uncertain Classification is shown only when confidence is very low (< 70%).\nPlease re-capture with one centered tilapia and good lighting.';
+        : 'Uncertain Classification is shown only when confidence is very low (< 70%).\nPlease re-capture with one centered tilapia and good lighting.';
 
     final tipText = possibleNonTilapia
         ? 'Tip: Use a single tilapia in frame, avoid other objects, and keep the fish centered with good lighting.'

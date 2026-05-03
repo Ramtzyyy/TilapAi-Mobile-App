@@ -591,8 +591,8 @@ class TilapiaDetector {
           detectedClass == growerClassIndex &&
           confidence >= relaxedGrowerConfidenceThreshold &&
           hasStrongSeparation;
-        final bool acceptedByDefaultRule = confidence >= confidenceThreshold;
-        final bool isAccepted = acceptedByDefaultRule;
+      final bool acceptedByDefaultRule = confidence >= confidenceThreshold;
+      final bool isAccepted = acceptedByDefaultRule;
 
       // Very dark shots with weak class separation should be recaptured.
       final bool rejectForVeryLowLight =
