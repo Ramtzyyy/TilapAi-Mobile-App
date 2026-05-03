@@ -17,7 +17,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     setState(() {
       _selectedIndex = index;
     });
-    
+
     switch (index) {
       case 0:
         Navigator.pushReplacementNamed(context, '/home');
@@ -64,17 +64,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(false),
-              child: const Text(
-                'Cancel',
-                style: TextStyle(color: Colors.grey),
-              ),
+              child: const Text('Cancel', style: TextStyle(color: Colors.grey)),
             ),
             TextButton(
               onPressed: () => Navigator.of(context).pop(true),
-              child: const Text(
-                'Logout',
-                style: TextStyle(color: Colors.red),
-              ),
+              child: const Text('Logout', style: TextStyle(color: Colors.red)),
             ),
           ],
         );
@@ -101,10 +95,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.topRight,
-            colors: [
-              Color(0xFF0066CC),
-              Color(0xFF00B4D8),
-            ],
+            colors: [Color(0xFF0066CC), Color(0xFF00B4D8)],
           ),
         ),
         child: SafeArea(
@@ -151,9 +142,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   child: StreamBuilder<DocumentSnapshot>(
                     stream: user != null
                         ? FirebaseFirestore.instance
-                            .collection('users')
-                            .doc(user!.uid)
-                            .snapshots()
+                              .collection('users')
+                              .doc(user!.uid)
+                              .snapshots()
                         : null,
                     builder: (context, farmSnapshot) {
                       // Extract farm data from Firestore
@@ -161,7 +152,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       String location = 'Not Set';
 
                       if (farmSnapshot.hasData && farmSnapshot.data!.exists) {
-                        final farmData = farmSnapshot.data!.data() as Map<String, dynamic>?;
+                        final farmData =
+                            farmSnapshot.data!.data() as Map<String, dynamic>?;
                         farmName = farmData?['farmName'] ?? 'Not Set';
                         location = farmData?['location'] ?? 'Not Set';
                       }
@@ -169,10 +161,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       return StreamBuilder<QuerySnapshot>(
                         stream: user != null
                             ? FirebaseFirestore.instance
-                                .collection('users')
-                                .doc(user!.uid)
-                                .collection('ponds')
-                                .snapshots()
+                                  .collection('users')
+                                  .doc(user!.uid)
+                                  .collection('ponds')
+                                  .snapshots()
                             : null,
                         builder: (context, pondsSnapshot) {
                           // Calculate stats from ponds
@@ -183,7 +175,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             totalPonds = pondsSnapshot.data!.docs.length;
                             for (var doc in pondsSnapshot.data!.docs) {
                               final data = doc.data() as Map<String, dynamic>;
-                              fishCount += (data['fishCount'] as num?)?.toInt() ?? 0;
+                              fishCount +=
+                                  (data['fishCount'] as num?)?.toInt() ?? 0;
                             }
                           }
 
@@ -191,243 +184,263 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             padding: const EdgeInsets.all(20),
                             child: Column(
                               children: [
-                        // User Info Card
-                        Container(
-                          padding: const EdgeInsets.all(24),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(20),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withOpacity(0.05),
-                                blurRadius: 10,
-                                offset: const Offset(0, 4),
-                              ),
-                            ],
-                          ),
-                          child: Column(
-                            children: [
-                              // Avatar and Name
-                              Row(
-                                children: [
-                                  Container(
-                                    width: 80,
-                                    height: 80,
-                                    decoration: const BoxDecoration(
-                                      gradient: LinearGradient(
-                                        begin: Alignment.topLeft,
-                                        end: Alignment.bottomRight,
-                                        colors: [
-                                          Color(0xFF0066CC),
-                                          Color(0xFF00B4D8),
+                                // User Info Card
+                                Container(
+                                  padding: const EdgeInsets.all(24),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(20),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black.withOpacity(0.05),
+                                        blurRadius: 10,
+                                        offset: const Offset(0, 4),
+                                      ),
+                                    ],
+                                  ),
+                                  child: Column(
+                                    children: [
+                                      // Avatar and Name
+                                      Row(
+                                        children: [
+                                          Container(
+                                            width: 80,
+                                            height: 80,
+                                            decoration: const BoxDecoration(
+                                              gradient: LinearGradient(
+                                                begin: Alignment.topLeft,
+                                                end: Alignment.bottomRight,
+                                                colors: [
+                                                  Color(0xFF0066CC),
+                                                  Color(0xFF00B4D8),
+                                                ],
+                                              ),
+                                              shape: BoxShape.circle,
+                                            ),
+                                            child: Center(
+                                              child: Text(
+                                                initials,
+                                                style: const TextStyle(
+                                                  color: Colors.white,
+                                                  fontSize: 32,
+                                                  fontWeight: FontWeight.bold,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 20),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  displayName,
+                                                  style: const TextStyle(
+                                                    fontSize: 24,
+                                                    fontWeight: FontWeight.bold,
+                                                    color: Color(0xFF1A1A1A),
+                                                  ),
+                                                ),
+                                                const SizedBox(height: 4),
+                                                Text(
+                                                  email,
+                                                  style: const TextStyle(
+                                                    fontSize: 15,
+                                                    color: Colors.grey,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
                                         ],
                                       ),
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: Center(
-                                      child: Text(
-                                        initials,
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 32,
+
+                                      const SizedBox(height: 24),
+                                      const Divider(height: 1),
+                                      const SizedBox(height: 24),
+
+                                      // Stats Row - Now showing real-time data
+                                      Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.spaceAround,
+                                        children: [
+                                          _buildStatItem(
+                                            value: totalPonds.toString(),
+                                            label: 'Total Ponds',
+                                            color: const Color(0xFF0066CC),
+                                          ),
+                                          Container(
+                                            width: 1,
+                                            height: 40,
+                                            color: Colors.grey[300],
+                                          ),
+                                          _buildStatItem(
+                                            value: fishCount.toString(),
+                                            label: 'Total Fish',
+                                            color: const Color(0xFF00B4D8),
+                                          ),
+                                          Container(
+                                            width: 1,
+                                            height: 40,
+                                            color: Colors.grey[300],
+                                          ),
+                                          _buildStatItem(
+                                            value: totalPonds > 0
+                                                ? 'Active'
+                                                : 'Setup',
+                                            label: 'Status',
+                                            color: const Color(0xFF4CAF50),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+
+                                const SizedBox(height: 20),
+
+                                // Farm Information Card - Now showing real-time data
+                                Container(
+                                  padding: const EdgeInsets.all(24),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(20),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black.withOpacity(0.05),
+                                        blurRadius: 10,
+                                        offset: const Offset(0, 4),
+                                      ),
+                                    ],
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      const Text(
+                                        'Farm Information',
+                                        style: TextStyle(
+                                          fontSize: 20,
                                           fontWeight: FontWeight.bold,
+                                          color: Color(0xFF1A1A1A),
                                         ),
+                                      ),
+                                      const SizedBox(height: 20),
+                                      _buildInfoRow('Farm Name', farmName),
+                                      const SizedBox(height: 16),
+                                      _buildInfoRow('Location', location),
+                                      const SizedBox(height: 16),
+                                      _buildInfoRow(
+                                        'Total Ponds',
+                                        '$totalPonds ${totalPonds == 1 ? 'Pond' : 'Ponds'}',
+                                      ),
+                                    ],
+                                  ),
+                                ),
+
+                                const SizedBox(height: 20),
+
+                                // Settings Options Card
+                                Container(
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(20),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black.withOpacity(0.05),
+                                        blurRadius: 10,
+                                        offset: const Offset(0, 4),
+                                      ),
+                                    ],
+                                  ),
+                                  child: Column(
+                                    children: [
+                                      _buildSettingItem(
+                                        icon: Icons.settings_outlined,
+                                        iconColor: const Color(0xFF0066CC),
+                                        iconBgColor: const Color(0xFFE3F2FD),
+                                        title: 'Account Settings',
+                                        onTap: () {
+                                          Navigator.pushNamed(
+                                            context,
+                                            '/account-settings',
+                                          );
+                                        },
+                                      ),
+                                      const Divider(height: 1, indent: 76),
+                                      _buildSettingItem(
+                                        icon: Icons.notifications_outlined,
+                                        iconColor: const Color(0xFF00B4D8),
+                                        iconBgColor: const Color(0xFFE0F7FA),
+                                        title: 'Notifications',
+                                        onTap: () {
+                                          Navigator.pushNamed(
+                                            context,
+                                            '/notifications',
+                                          );
+                                        },
+                                      ),
+                                      const Divider(height: 1, indent: 76),
+                                      _buildSettingItem(
+                                        icon: Icons.description_outlined,
+                                        iconColor: const Color(0xFF9C27B0),
+                                        iconBgColor: const Color(0xFFF3E5F5),
+                                        title: 'Reports',
+                                        onTap: () {
+                                          Navigator.pushNamed(
+                                            context,
+                                            '/reports',
+                                          );
+                                        },
+                                      ),
+                                      const Divider(height: 1, indent: 76),
+                                      _buildSettingItem(
+                                        icon: Icons.help_outline,
+                                        iconColor: const Color(0xFF4CAF50),
+                                        iconBgColor: const Color(0xFFE8F5E9),
+                                        title: 'Help & Support',
+                                        onTap: () {
+                                          Navigator.pushNamed(
+                                            context,
+                                            '/help-support',
+                                          );
+                                        },
+                                      ),
+                                    ],
+                                  ),
+                                ),
+
+                                const SizedBox(height: 20),
+
+                                // Logout Button
+                                SizedBox(
+                                  width: double.infinity,
+                                  height: 56,
+                                  child: OutlinedButton.icon(
+                                    onPressed: _logout,
+                                    icon: const Icon(Icons.logout, size: 20),
+                                    label: const Text(
+                                      'Logout',
+                                      style: TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: Colors.red,
+                                      side: const BorderSide(
+                                        color: Colors.red,
+                                        width: 2,
+                                      ),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(16),
                                       ),
                                     ),
                                   ),
-                                  const SizedBox(width: 20),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          displayName,
-                                          style: const TextStyle(
-                                            fontSize: 24,
-                                            fontWeight: FontWeight.bold,
-                                            color: Color(0xFF1A1A1A),
-                                          ),
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          email,
-                                          style: const TextStyle(
-                                            fontSize: 15,
-                                            color: Colors.grey,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-
-                              const SizedBox(height: 24),
-                              const Divider(height: 1),
-                              const SizedBox(height: 24),
-
-                              // Stats Row - Now showing real-time data
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceAround,
-                                children: [
-                                  _buildStatItem(
-                                    value: totalPonds.toString(),
-                                    label: 'Total Ponds',
-                                    color: const Color(0xFF0066CC),
-                                  ),
-                                  Container(
-                                    width: 1,
-                                    height: 40,
-                                    color: Colors.grey[300],
-                                  ),
-                                  _buildStatItem(
-                                    value: fishCount.toString(),
-                                    label: 'Total Fish',
-                                    color: const Color(0xFF00B4D8),
-                                  ),
-                                  Container(
-                                    width: 1,
-                                    height: 40,
-                                    color: Colors.grey[300],
-                                  ),
-                                  _buildStatItem(
-                                    value: totalPonds > 0 ? 'Active' : 'Setup',
-                                    label: 'Status',
-                                    color: const Color(0xFF4CAF50),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-
-                        const SizedBox(height: 20),
-
-                        // Farm Information Card - Now showing real-time data
-                        Container(
-                          padding: const EdgeInsets.all(24),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(20),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withOpacity(0.05),
-                                blurRadius: 10,
-                                offset: const Offset(0, 4),
-                              ),
-                            ],
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'Farm Information',
-                                style: TextStyle(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.bold,
-                                  color: Color(0xFF1A1A1A),
                                 ),
-                              ),
-                              const SizedBox(height: 20),
-                              _buildInfoRow('Farm Name', farmName),
-                              const SizedBox(height: 16),
-                              _buildInfoRow('Location', location),
-                              const SizedBox(height: 16),
-                              _buildInfoRow('Total Ponds', '$totalPonds ${totalPonds == 1 ? 'Pond' : 'Ponds'}'),
-                            ],
-                          ),
-                        ),
 
-                        const SizedBox(height: 20),
-
-                        // Settings Options Card
-                        Container(
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(20),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withOpacity(0.05),
-                                blurRadius: 10,
-                                offset: const Offset(0, 4),
-                              ),
-                            ],
-                          ),
-                          child: Column(
-                            children: [
-                              _buildSettingItem(
-                                icon: Icons.settings_outlined,
-                                iconColor: const Color(0xFF0066CC),
-                                iconBgColor: const Color(0xFFE3F2FD),
-                                title: 'Account Settings',
-                                onTap: () {
-                                  Navigator.pushNamed(context, '/account-settings');
-                                },
-                              ),
-                              const Divider(height: 1, indent: 76),
-                              _buildSettingItem(
-                                icon: Icons.notifications_outlined,
-                                iconColor: const Color(0xFF00B4D8),
-                                iconBgColor: const Color(0xFFE0F7FA),
-                                title: 'Notifications',
-                                onTap: () {
-                                  // TODO: Navigate to Notifications
-                                },
-                              ),
-                              const Divider(height: 1, indent: 76),
-                              _buildSettingItem(
-                                icon: Icons.description_outlined,
-                                iconColor: const Color(0xFF9C27B0),
-                                iconBgColor: const Color(0xFFF3E5F5),
-                                title: 'Reports',
-                                onTap: () {
-                                  // TODO: Navigate to Reports
-                                },
-                              ),
-                              const Divider(height: 1, indent: 76),
-                              _buildSettingItem(
-                                icon: Icons.help_outline,
-                                iconColor: const Color(0xFF4CAF50),
-                                iconBgColor: const Color(0xFFE8F5E9),
-                                title: 'Help & Support',
-                                onTap: () {
-                                  // TODO: Navigate to Help
-                                },
-                              ),
-                            ],
-                          ),
-                        ),
-
-                        const SizedBox(height: 20),
-
-                        // Logout Button
-                        SizedBox(
-                          width: double.infinity,
-                          height: 56,
-                          child: OutlinedButton.icon(
-                            onPressed: _logout,
-                            icon: const Icon(Icons.logout, size: 20),
-                            label: const Text(
-                              'Logout',
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: Colors.red,
-                              side: const BorderSide(
-                                color: Colors.red,
-                                width: 2,
-                              ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(16),
-                              ),
-                            ),
-                          ),
-                        ),
-
-                        const SizedBox(height: 20),
+                                const SizedBox(height: 20),
                               ],
                             ),
                           );
@@ -579,11 +592,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ),
               ),
             ),
-            const Icon(
-              Icons.chevron_right,
-              color: Colors.grey,
-              size: 24,
-            ),
+            const Icon(Icons.chevron_right, color: Colors.grey, size: 24),
           ],
         ),
       ),

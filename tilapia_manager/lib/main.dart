@@ -7,9 +7,12 @@ import 'package:tilapia_manager/scan_screen.dart';
 import 'package:tilapia_manager/scan_preview_screen.dart';
 import 'package:tilapia_manager/analytics_screen.dart';
 import 'package:tilapia_manager/profile_screen.dart';
+import 'package:tilapia_manager/reports_screen.dart';
 import 'package:tilapia_manager/signup_screen.dart';
 import 'package:tilapia_manager/wrapper_screen.dart';
 import 'package:tilapia_manager/account_settings_screen.dart';
+import 'package:tilapia_manager/help_support_screen.dart';
+import 'package:tilapia_manager/notifications_screen.dart';
 import 'package:tilapia_manager/video_preview_screen.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
@@ -18,11 +21,12 @@ import 'firebase_options.dart'; // Import the generated file
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  
+
   // Initialize Firebase with the generated options
   try {
     await Firebase.initializeApp(
-      options: DefaultFirebaseOptions.currentPlatform, // Use the generated options
+      options:
+          DefaultFirebaseOptions.currentPlatform, // Use the generated options
     );
   } catch (e, st) {
     AppLogger.error(
@@ -95,14 +99,16 @@ class MyApp extends StatelessWidget {
         '/home': (_) => const HomeScreen(),
         '/login': (_) => const LoginScreen(),
         '/signup': (_) => const SignUpScreen(),
-        '/forgot': (_) => const ForgotPasswordScreen(),   
+        '/forgot': (_) => const ForgotPasswordScreen(),
         '/scan': (_) => ScanScreen(), // Added route for ScanPreviewScreen
         '/scan-preview': (context) {
-      final imagePath = ModalRoute.of(context)!.settings.arguments as String;
-      return ScanPreviewScreen(imagePath: imagePath);
-    },
+          final imagePath =
+              ModalRoute.of(context)!.settings.arguments as String;
+          return ScanPreviewScreen(imagePath: imagePath);
+        },
         '/video-preview': (context) {
-          final videoPath = ModalRoute.of(context)!.settings.arguments as String;
+          final videoPath =
+              ModalRoute.of(context)!.settings.arguments as String;
           return VideoPreviewScreen(videoPath: videoPath);
         },
         '/analytics': (context) {
@@ -112,7 +118,10 @@ class MyApp extends StatelessWidget {
           return AnalyticsScreen(openFeedCostTools: openFeedCostTools);
         },
         '/profile': (_) => const ProfileScreen(),
+        '/reports': (_) => const ReportsScreen(),
+        '/notifications': (_) => const NotificationsScreen(),
         '/account-settings': (_) => const AccountSettingsScreen(),
+        '/help-support': (_) => const HelpSupportScreen(),
       },
     );
   }

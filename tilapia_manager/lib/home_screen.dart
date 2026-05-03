@@ -941,20 +941,19 @@ class _HomeScreenState extends State<HomeScreen> {
                         // Stats Grid
                         Row(
                           children: [
-                            // Average Size Card
+                            // Notifications Card
                             Expanded(
                               child: _buildStatCard(
-                                icon: Icons.straighten,
+                                icon: Icons.notifications_outlined,
                                 iconColor: const Color(0xFF0066CC),
                                 iconBgColor: const Color(0xFFE3F2FD),
-                                value: _pondsWithLatestScan > 0
-                                    ? '${avgSize.toStringAsFixed(1)} cm'
-                                    : 'No data',
-                                label: 'Avg. Stage Size',
-                                trend: _pondsWithLatestScan > 0
-                                    ? 'Live'
-                                    : 'Scan fish',
+                                value: 'Alerts',
+                                label: 'Notifications',
+                                trend: 'Tap to view',
                                 trendColor: const Color(0xFF0066CC),
+                                onTap: () {
+                                  Navigator.pushNamed(context, '/notifications');
+                                },
                               ),
                             ),
                             const SizedBox(width: 16),
