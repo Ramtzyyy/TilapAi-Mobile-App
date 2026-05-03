@@ -232,7 +232,7 @@ class _HomeScreenState extends State<HomeScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _aiConfigError = 'AI setup issue: Check your Groq API key.';
+        _aiConfigError = 'No Internet Connection.';
       });
     }
   }

@@ -1,8 +1,8 @@
 {
   "model_name": "tilapia",
   "model_file": "tilapia.tflite",
-  "model_version": "20260430T084855Z",
-  "training_date_utc": "2026-04-30T08:48:55.184065+00:00",
+  "model_version": "20260503T052355Z",
+  "training_date_utc": "2026-05-03T05:23:55.533893+00:00",
   "dataset": {
     "path": "dataset",
     "holdout_split": 0.2,
@@ -52,19 +52,19 @@
       "contrast_factor": 0.4
     },
     "class_weights": {
-      "Booster": 1.5088454376163873,
-      "Finisher": 1.5981262327416172,
-      "Fry": 0.9893162393162394,
-      "Grower": 0.9460011675423234,
-      "Starter": 0.8246819338422392,
-      "Unknown": 0.6987925830099181
+      "Booster": 1.6,
+      "Finisher": 1.6955223880597015,
+      "Fry": 1.0364963503649636,
+      "Grower": 1.0053097345132744,
+      "Starter": 0.8685015290519877,
+      "Unknown": 0.5972660357518401
     }
   },
   "evaluation": {
-    "validation_accuracy": 0.9711538553237915,
-    "validation_loss": 0.0834113210439682,
-    "test_accuracy": 0.9720812439918518,
-    "test_loss": 0.0848626047372818
+    "validation_accuracy": 0.984375,
+    "validation_loss": 0.058153897523880005,
+    "test_accuracy": 0.9876237511634827,
+    "test_loss": 0.06001852825284004
   },
   "runtime_contract": {
     "classifier_scope": "tilapia_stage_5_class",

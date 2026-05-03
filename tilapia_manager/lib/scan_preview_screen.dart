@@ -25,7 +25,7 @@ class ScanPreviewScreen extends StatefulWidget {
 }
 
 class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
-  static const double _veryLowConfidenceUnknownThreshold = 60.0;
+  static const double _veryLowConfidenceUnknownThreshold = 75.0;
 
   bool _isAnalyzing = false;
   bool _showResults = false;
@@ -166,7 +166,9 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
 
       if (results['isLowConfidence'] == true) {
         final reason = (results['uncertaintyReason'] ?? '').toString().trim();
-        final unknownOrNonTilapia = _isVeryLowConfidenceResult(results);
+        final isVeryLowConfidence = _isVeryLowConfidenceResult(results);
+        final isExplicitUnknown = _isExplicitUnknownResult(results);
+        final unknownOrNonTilapia = isExplicitUnknown || !isVeryLowConfidence;
         setState(() {
           _isAnalyzing = false;
           _isLowConfidence = true;
@@ -176,8 +178,8 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
             'isLowConfidence': true,
             'uncertaintyReason': reason.isEmpty
                 ? (unknownOrNonTilapia
-                      ? 'possible_non_tilapia_very_low_confidence'
-                      : 'small_stage_gap_uncertain')
+                      ? 'possible_non_tilapia_or_not_very_low_confidence'
+                      : 'very_low_confidence_uncertain')
                 : reason,
           };
         });
@@ -219,9 +221,12 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
 
   bool _isVeryLowConfidenceResult(Map<String, dynamic> results) {
     final confidence = (results['confidence'] as num?)?.toDouble() ?? 0;
+    return confidence < _veryLowConfidenceUnknownThreshold;
+  }
+
+  bool _isExplicitUnknownResult(Map<String, dynamic> results) {
     final reason = (results['uncertaintyReason'] ?? '').toString();
-    return confidence < _veryLowConfidenceUnknownThreshold ||
-        reason == 'explicit_non_tilapia_class_detected';
+    return reason == 'explicit_non_tilapia_class_detected';
   }
 
   Future<void> _analyzeImage() async {
@@ -692,7 +697,7 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
 
     final guidanceText = possibleNonTilapia
         ? 'Very low confidence was detected, so this image is treated as unknown/non-tilapia.\nPlease re-capture a clear image of one tilapia before scanning again.'
-        : 'The model found only a small gap between stage candidates, so it cannot confidently determine the exact stage.\nPlease re-capture with one centered fish for a clearer result.';
+        : 'Uncertain Classification is shown only when confidence is very low (< 65%).\nPlease re-capture with one centered tilapia and good lighting.';
 
     final tipText = possibleNonTilapia
         ? 'Tip: Use a single tilapia in frame, avoid other objects, and keep the fish centered with good lighting.'
