@@ -25,7 +25,7 @@ class ScanPreviewScreen extends StatefulWidget {
 }
 
 class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
-  static const double _veryLowConfidenceUnknownThreshold = 75.0;
+  static const double _veryLowConfidenceUnknownThreshold = 70.0;
 
   bool _isAnalyzing = false;
   bool _showResults = false;
@@ -168,7 +168,7 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
         final reason = (results['uncertaintyReason'] ?? '').toString().trim();
         final isVeryLowConfidence = _isVeryLowConfidenceResult(results);
         final isExplicitUnknown = _isExplicitUnknownResult(results);
-        final unknownOrNonTilapia = isExplicitUnknown || !isVeryLowConfidence;
+        final unknownOrNonTilapia = isExplicitUnknown;
         setState(() {
           _isAnalyzing = false;
           _isLowConfidence = true;
@@ -178,7 +178,7 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
             'isLowConfidence': true,
             'uncertaintyReason': reason.isEmpty
                 ? (unknownOrNonTilapia
-                      ? 'possible_non_tilapia_or_not_very_low_confidence'
+                      ? 'explicit_non_tilapia_class_detected'
                       : 'very_low_confidence_uncertain')
                 : reason,
           };
@@ -697,7 +697,7 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
 
     final guidanceText = possibleNonTilapia
         ? 'Very low confidence was detected, so this image is treated as unknown/non-tilapia.\nPlease re-capture a clear image of one tilapia before scanning again.'
-        : 'Uncertain Classification is shown only when confidence is very low (< 65%).\nPlease re-capture with one centered tilapia and good lighting.';
+      : 'Uncertain Classification is shown only when confidence is very low (< 70%).\nPlease re-capture with one centered tilapia and good lighting.';
 
     final tipText = possibleNonTilapia
         ? 'Tip: Use a single tilapia in frame, avoid other objects, and keep the fish centered with good lighting.'

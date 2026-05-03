@@ -20,14 +20,14 @@ class TilapiaDetector {
   // Model input/output shapes
   static const int inputSize = 224;
   static const int numChannels = 3; // RGB
-  static const double confidenceThreshold = 60.0; // below this = low quality
+  static const double confidenceThreshold = 70.0; // below this = low quality
   static const double fryBoosterTieGap = 0.10;
   static const double fryBoosterMinFryScore = 0.22;
   static const double softFryBoosterGap = 0.16;
   static const double softFryBoosterMinFryScore = 0.18;
   static const double focusedFryBoosterMargin = 0.08;
-  static const double relaxedFryConfidenceThreshold = 45.0;
-  static const double relaxedGrowerConfidenceThreshold = 50.0;
+  static const double relaxedFryConfidenceThreshold = 70.0;
+  static const double relaxedGrowerConfidenceThreshold = 70.0;
   static const double relaxedTopGapThreshold = 0.08;
   static const double lowLightLumaThreshold = 78.0;
   static const double veryLowLightLumaThreshold = 60.0;
@@ -591,14 +591,8 @@ class TilapiaDetector {
           detectedClass == growerClassIndex &&
           confidence >= relaxedGrowerConfidenceThreshold &&
           hasStrongSeparation;
-      final bool acceptedByDefaultRule = confidence >= confidenceThreshold;
-      final bool isAccepted =
-          acceptedByDefaultRule ||
-          acceptedByMorphologyOverride ||
-          acceptedByBoosterFryOverride ||
-          acceptedByCloseUpGuard ||
-          acceptedByRelaxedFryRule ||
-          acceptedByRelaxedGrowerRule;
+        final bool acceptedByDefaultRule = confidence >= confidenceThreshold;
+        final bool isAccepted = acceptedByDefaultRule;
 
       // Very dark shots with weak class separation should be recaptured.
       final bool rejectForVeryLowLight =
