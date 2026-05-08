@@ -438,8 +438,10 @@ class _HomeScreenState extends State<HomeScreen> {
         return;
       }
 
-      final samplingStatusByPondId =
-          await _loadSamplingStatusByPond(uid, pondData);
+      final samplingStatusByPondId = await _loadSamplingStatusByPond(
+        uid,
+        pondData,
+      );
 
       showModalBottomSheet(
         context: context,
@@ -552,7 +554,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                                 style: TextStyle(
                                                   fontSize: 12,
                                                   fontWeight: FontWeight.w600,
-                                                  color: samplingStatus
+                                                  color:
+                                                      samplingStatus
                                                           .toLowerCase()
                                                           .contains('need')
                                                       ? const Color(0xFFD84315)
@@ -565,12 +568,13 @@ class _HomeScreenState extends State<HomeScreen> {
                                     ),
                                     // Feed stage badge
                                     GestureDetector(
-                                      onTap: (stageKey == 'starter' ||
+                                      onTap:
+                                          (stageKey == 'starter' ||
                                               stageKey == 'grower')
                                           ? () => _startSamplingSession(
-                                                pond,
-                                                stage,
-                                              )
+                                              pond,
+                                              stage,
+                                            )
                                           : null,
                                       child: Container(
                                         padding: const EdgeInsets.symmetric(
@@ -583,8 +587,9 @@ class _HomeScreenState extends State<HomeScreen> {
                                                   0xFF00B4D8,
                                                 ).withOpacity(0.12)
                                               : Colors.grey.withOpacity(0.1),
-                                          borderRadius:
-                                              BorderRadius.circular(14),
+                                          borderRadius: BorderRadius.circular(
+                                            14,
+                                          ),
                                         ),
                                         child: Text(
                                           stage,
@@ -696,7 +701,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
     final data = snapshot.docs.first.data();
     return _SamplingSession(
-      lastSampleAt: _asDateTime(data['lastSampleAt']) ??
+      lastSampleAt:
+          _asDateTime(data['lastSampleAt']) ??
           _asDateTime(data['completedAt']) ??
           _asDateTime(data['startedAt']),
       count: (data['count'] as num?)?.toInt() ?? 0,
@@ -946,12 +952,7 @@ class _HomeScreenState extends State<HomeScreen> {
       if (scannedAt == null || stage == null || stage.isEmpty) {
         continue;
       }
-      entries.add(
-        _ScanEntry(
-          scannedAt: scannedAt,
-          stage: stage,
-        ),
-      );
+      entries.add(_ScanEntry(scannedAt: scannedAt, stage: stage));
     }
 
     if (entries.isEmpty) {
@@ -975,7 +976,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
       final stageRange = _stageDurationDays[stageKey];
       final nextFeed = _nextFeedLabel[stageKey];
-        final daysInStage = stageStart == null
+      final daysInStage = stageStart == null
           ? 0
           : now.difference(stageStart).inDays;
       final minLeft = stageRange == null
@@ -1359,7 +1360,10 @@ class _HomeScreenState extends State<HomeScreen> {
                                 trend: 'Tap to view',
                                 trendColor: const Color(0xFF0066CC),
                                 onTap: () {
-                                  Navigator.pushNamed(context, '/notifications');
+                                  Navigator.pushNamed(
+                                    context,
+                                    '/notifications',
+                                  );
                                 },
                               ),
                             ),

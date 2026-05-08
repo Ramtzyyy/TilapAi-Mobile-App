@@ -148,7 +148,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         }
       }
 
-      final baseDate = pond.stockedDate ?? pond.createdAt ?? latest.scannedAt ?? now;
+      final baseDate =
+          pond.stockedDate ?? pond.createdAt ?? latest.scannedAt ?? now;
       final ageDays = now.difference(baseDate).inDays;
       final safeDays = ageDays <= 0 ? 1 : ageDays;
       final growthScore = latest.size / safeDays;
@@ -211,8 +212,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       if (range != null) {
         final minDate = now.add(Duration(days: range.first));
         final maxDate = now.add(Duration(days: range.last));
-        harvestEtaLabel =
-            '${_formatDate(minDate)} - ${_formatDate(maxDate)}';
+        harvestEtaLabel = '${_formatDate(minDate)} - ${_formatDate(maxDate)}';
       }
     }
 
@@ -245,7 +245,11 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       final growerSpend = grower * growerPrice;
       final finisherSpend = finisher * finisherPrice;
       final computedTotal =
-          fryMashSpend + boosterSpend + starterSpend + growerSpend + finisherSpend;
+          fryMashSpend +
+          boosterSpend +
+          starterSpend +
+          growerSpend +
+          finisherSpend;
 
       spend['Fry Mash'] = (spend['Fry Mash'] ?? 0) + fryMashSpend;
       spend['Booster'] = (spend['Booster'] ?? 0) + boosterSpend;
@@ -318,9 +322,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         .limit(1);
 
     try {
-      var snapshot = await scansRef.get(
-        const GetOptions(source: Source.cache),
-      );
+      var snapshot = await scansRef.get(const GetOptions(source: Source.cache));
       if (snapshot.docs.isEmpty) {
         snapshot = await scansRef.get();
       }
@@ -349,8 +351,10 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   Future<Map<String, dynamic>> _buildWeeklySummaryMetrics() async {
     final now = DateTime.now();
     final pondCount = _pondModels.length;
-    final totalFishCount =
-        _pondModels.fold<int>(0, (sum, pond) => sum + pond.fishCount);
+    final totalFishCount = _pondModels.fold<int>(
+      0,
+      (sum, pond) => sum + pond.fishCount,
+    );
     int scansCompleted = 0;
 
     final recentScans = <Map<String, dynamic>>[];
@@ -409,11 +413,16 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         for (final doc in feedSnapshot.docs) {
           final data = doc.data();
           final entries = {
-            'Fry Mash': _asDouble(data['fryMash']) * _asDouble(data['fryMashPrice']),
-            'Booster': _asDouble(data['booster']) * _asDouble(data['boosterPrice']),
-            'Starter': _asDouble(data['starter']) * _asDouble(data['starterPrice']),
-            'Grower': _asDouble(data['grower']) * _asDouble(data['growerPrice']),
-            'Finisher': _asDouble(data['finisher']) * _asDouble(data['finisherPrice']),
+            'Fry Mash':
+                _asDouble(data['fryMash']) * _asDouble(data['fryMashPrice']),
+            'Booster':
+                _asDouble(data['booster']) * _asDouble(data['boosterPrice']),
+            'Starter':
+                _asDouble(data['starter']) * _asDouble(data['starterPrice']),
+            'Grower':
+                _asDouble(data['grower']) * _asDouble(data['growerPrice']),
+            'Finisher':
+                _asDouble(data['finisher']) * _asDouble(data['finisherPrice']),
           };
 
           entries.forEach((stage, value) {
@@ -441,8 +450,9 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       'scansCompleted': scansCompleted,
       'recentScans': recentScans.take(8).toList(growable: false),
       'highestFeedCosts': highestFeedCosts,
-      'pondsNotRecentlyScanned':
-          pondsNotRecentlyScanned.take(10).toList(growable: false),
+      'pondsNotRecentlyScanned': pondsNotRecentlyScanned
+          .take(10)
+          .toList(growable: false),
       'nearHarvestPonds': nearHarvestPonds.take(10).toList(growable: false),
       'nearHarvestCount': nearHarvestPonds.length,
     };
@@ -540,10 +550,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             const SizedBox(height: 4),
             Text(
               subtitle,
-              style: const TextStyle(
-                fontSize: 12,
-                color: Colors.grey,
-              ),
+              style: const TextStyle(fontSize: 12, color: Colors.grey),
             ),
           ],
         ],
@@ -674,7 +681,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                     title: 'Recent Feed Spend',
                     value: _formatPeso(_feedSpendRecent),
                     color: const Color(0xFF2E7D32),
-                    subtitle: 'From last ${_feedTypeSpend.values.any((v) => v > 0) ? '180' : '0'} records',
+                    subtitle:
+                        'From last ${_feedTypeSpend.values.any((v) => v > 0) ? '180' : '0'} records',
                   ),
                 ),
               ],
@@ -689,7 +697,9 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                   _showFeedCostTools = !_showFeedCostTools;
                 });
               },
-              icon: Icon(_showFeedCostTools ? Icons.visibility_off : Icons.calculate),
+              icon: Icon(
+                _showFeedCostTools ? Icons.visibility_off : Icons.calculate,
+              ),
               label: Text(
                 _showFeedCostTools
                     ? 'Hide Feed Cost Tools'
@@ -723,7 +733,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       starterCost = starterKg * starterPrice;
       growerCost = growerKg * growerPrice;
       finisherCost = finisherKg * finisherPrice;
-      totalCost = fryMashCost + boosterCost + starterCost + growerCost + finisherCost;
+      totalCost =
+          fryMashCost + boosterCost + starterCost + growerCost + finisherCost;
     });
   }
 
@@ -783,9 +794,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     };
 
     try {
-      await FirebaseFirestore.instance
-          .collection('feedHistory')
-          .add(data);
+      await FirebaseFirestore.instance.collection('feedHistory').add(data);
 
       // No need to manually update feedHistory - StreamBuilder will handle it
 
@@ -869,7 +878,10 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
               const SizedBox(height: 8),
               if (!isForCalculator)
                 ListTile(
-                  leading: const Icon(Icons.all_inclusive, color: Color(0xFF0066CC)),
+                  leading: const Icon(
+                    Icons.all_inclusive,
+                    color: Color(0xFF0066CC),
+                  ),
                   title: const Text('All Ponds'),
                   trailing: _historyPondId == null
                       ? const Icon(Icons.check, color: Color(0xFF0066CC))
@@ -888,26 +900,29 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                   ),
                 )
               else
-                ...(_ponds.map((pond) => ListTile(
-                  leading: const Icon(Icons.water, color: Color(0xFF0066CC)),
-                  title: Text(pond['name']!),
-                  trailing: (isForCalculator
-                          ? _selectedPondId == pond['id']
-                          : _historyPondId == pond['id'])
-                      ? const Icon(Icons.check, color: Color(0xFF0066CC))
-                      : null,
-                  onTap: () {
-                    setState(() {
-                      if (isForCalculator) {
-                        _selectedPondId = pond['id'];
-                        _selectedPondName = pond['name'];
-                      } else {
-                        _historyPondId = pond['id'];
-                      }
-                    });
-                    Navigator.pop(context);
-                  },
-                ))),
+                ...(_ponds.map(
+                  (pond) => ListTile(
+                    leading: const Icon(Icons.water, color: Color(0xFF0066CC)),
+                    title: Text(pond['name']!),
+                    trailing:
+                        (isForCalculator
+                            ? _selectedPondId == pond['id']
+                            : _historyPondId == pond['id'])
+                        ? const Icon(Icons.check, color: Color(0xFF0066CC))
+                        : null,
+                    onTap: () {
+                      setState(() {
+                        if (isForCalculator) {
+                          _selectedPondId = pond['id'];
+                          _selectedPondName = pond['name'];
+                        } else {
+                          _historyPondId = pond['id'];
+                        }
+                      });
+                      Navigator.pop(context);
+                    },
+                  ),
+                )),
               const SizedBox(height: 16),
             ],
           ),
@@ -966,10 +981,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             children: [
               const Text(
                 'Enter price per kilogram:',
-                style: TextStyle(
-                  fontSize: 14,
-                  color: Colors.grey,
-                ),
+                style: TextStyle(fontSize: 14, color: Colors.grey),
               ),
               const SizedBox(height: 12),
               TextField(
@@ -1005,10 +1017,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text(
-                'Cancel',
-                style: TextStyle(color: Colors.grey),
-              ),
+              child: const Text('Cancel', style: TextStyle(color: Colors.grey)),
             ),
             ElevatedButton(
               onPressed: () {
@@ -1035,11 +1044,13 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                     _calculateCosts(); // Recalculate with new price
                   });
                   Navigator.pop(context);
-                  
+
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
-                        content: Text('$feedType price updated to ₱${newPrice.toStringAsFixed(2)}/kg'),
+                        content: Text(
+                          '$feedType price updated to ₱${newPrice.toStringAsFixed(2)}/kg',
+                        ),
                         backgroundColor: const Color(0xFF4CAF50),
                         behavior: SnackBarBehavior.floating,
                         shape: RoundedRectangleBorder(
@@ -1083,7 +1094,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     setState(() {
       _selectedIndex = index;
     });
-    
+
     switch (index) {
       case 0:
         Navigator.pushReplacementNamed(context, '/home');
@@ -1118,10 +1129,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.topRight,
-            colors: [
-              Color(0xFF0066CC),
-              Color(0xFF00B4D8),
-            ],
+            colors: [Color(0xFF0066CC), Color(0xFF00B4D8)],
           ),
         ),
         child: SafeArea(
@@ -1208,7 +1216,9 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                                         ? null
                                         : _generateWeeklySummary,
                                     child: Text(
-                                      _weeklySummaryLoading ? 'Loading...' : 'Refresh',
+                                      _weeklySummaryLoading
+                                          ? 'Loading...'
+                                          : 'Refresh',
                                     ),
                                   ),
                                 ],
@@ -1240,239 +1250,180 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                         ),
 
                         if (_showFeedCostTools) ...[
-                        // Feed Calculator Card
-                        Container(
-                          padding: const EdgeInsets.all(24),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(20),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withOpacity(0.05),
-                                blurRadius: 10,
-                                offset: const Offset(0, 4),
-                              ),
-                            ],
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Container(
-                                    padding: const EdgeInsets.all(10),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFE3F2FD),
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: const Icon(
-                                      Icons.calculate,
-                                      color: Color(0xFF0066CC),
-                                      size: 24,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  const Text(
-                                    'Feed Cost Calculator',
-                                    style: TextStyle(
-                                      fontSize: 20,
-                                      fontWeight: FontWeight.bold,
-                                      color: Color(0xFF1A1A1A),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 20),
-                              const Text(
-                                'Select pond:',
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  color: Colors.grey,
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              GestureDetector(
-                                onTap: () => _showPondPicker(isForCalculator: true),
-                                child: Container(
-                                  width: double.infinity,
-                                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                                  decoration: BoxDecoration(
-                                    border: Border.all(
-                                      color: _selectedPondId != null
-                                          ? const Color(0xFF0066CC)
-                                          : Colors.grey[300]!,
-                                    ),
-                                    borderRadius: BorderRadius.circular(12),
-                                    color: _selectedPondId != null
-                                        ? const Color(0xFFF3F7FF)
-                                        : Colors.white,
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Icon(
-                                        Icons.water,
-                                        size: 20,
-                                        color: _selectedPondId != null
-                                            ? const Color(0xFF0066CC)
-                                            : Colors.grey,
-                                      ),
-                                      const SizedBox(width: 12),
-                                      Expanded(
-                                        child: Text(
-                                          _selectedPondName ?? 'Tap to select a pond',
-                                          style: TextStyle(
-                                            fontSize: 15,
-                                            fontWeight: _selectedPondId != null
-                                                ? FontWeight.w600
-                                                : FontWeight.normal,
-                                            color: _selectedPondId != null
-                                                ? const Color(0xFF0066CC)
-                                                : Colors.grey,
-                                          ),
-                                        ),
-                                      ),
-                                      Icon(
-                                        Icons.arrow_drop_down,
-                                        color: _selectedPondId != null
-                                            ? const Color(0xFF0066CC)
-                                            : Colors.grey,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 16),
-                              const Text(
-                                'Enter the amount of feed (kg) used:',
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  color: Colors.grey,
-                                ),
-                              ),
-                              const SizedBox(height: 16),
-
-                              // Feed Input Fields
-                              _buildFeedInput(
-                                'Fry Mash',
-                                _fryMashKgController,
-                                fryMashPrice,
-                                fryMashCost,
-                              ),
-                              const SizedBox(height: 12),
-                              _buildFeedInput(
-                                'Booster',
-                                _boosterKgController,
-                                boosterPrice,
-                                boosterCost,
-                              ),
-                              const SizedBox(height: 12),
-                              _buildFeedInput(
-                                'Starter',
-                                _starterKgController,
-                                starterPrice,
-                                starterCost,
-                              ),
-                              const SizedBox(height: 12),
-                              _buildFeedInput(
-                                'Grower',
-                                _growerKgController,
-                                growerPrice,
-                                growerCost,
-                              ),
-                              const SizedBox(height: 12),
-                              _buildFeedInput(
-                                'Finisher',
-                                _finisherKgController,
-                                finisherPrice,
-                                finisherCost,
-                              ),
-
-                              const SizedBox(height: 20),
-
-                              // Calculate Button
-                              SizedBox(
-                                width: double.infinity,
-                                height: 50,
-                                child: ElevatedButton(
-                                  onPressed: _calculateCosts,
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: const Color(0xFF0066CC),
-                                    foregroundColor: Colors.white,
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
-                                    elevation: 0,
-                                  ),
-                                  child: const Text(
-                                    'Calculate Total Cost',
-                                    style: TextStyle(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-
-                        const SizedBox(height: 20),
-
-                        // Total Cost Display (only show when calculated)
-                        if (totalCost > 0) ...[
+                          // Feed Calculator Card
                           Container(
                             padding: const EdgeInsets.all(24),
                             decoration: BoxDecoration(
-                              gradient: const LinearGradient(
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                                colors: [
-                                  Color(0xFF0066CC),
-                                  Color(0xFF00B4D8),
-                                ],
-                              ),
+                              color: Colors.white,
                               borderRadius: BorderRadius.circular(20),
                               boxShadow: [
                                 BoxShadow(
-                                  color: const Color(0xFF0066CC).withOpacity(0.3),
-                                  blurRadius: 20,
-                                  offset: const Offset(0, 10),
+                                  color: Colors.black.withOpacity(0.05),
+                                  blurRadius: 10,
+                                  offset: const Offset(0, 4),
                                 ),
                               ],
                             ),
                             child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
+                                Row(
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.all(10),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFE3F2FD),
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: const Icon(
+                                        Icons.calculate,
+                                        color: Color(0xFF0066CC),
+                                        size: 24,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    const Text(
+                                      'Feed Cost Calculator',
+                                      style: TextStyle(
+                                        fontSize: 20,
+                                        fontWeight: FontWeight.bold,
+                                        color: Color(0xFF1A1A1A),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 20),
                                 const Text(
-                                  'Total Feed Cost',
+                                  'Select pond:',
                                   style: TextStyle(
-                                    fontSize: 16,
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.w500,
+                                    fontSize: 14,
+                                    color: Colors.grey,
                                   ),
                                 ),
                                 const SizedBox(height: 8),
-                                Text(
-                                  '₱${totalCost.toStringAsFixed(2)}',
-                                  style: const TextStyle(
-                                    fontSize: 40,
-                                    fontWeight: FontWeight.bold,
-                                    color: Colors.white,
-                                    letterSpacing: -1,
+                                GestureDetector(
+                                  onTap: () =>
+                                      _showPondPicker(isForCalculator: true),
+                                  child: Container(
+                                    width: double.infinity,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 16,
+                                      vertical: 14,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      border: Border.all(
+                                        color: _selectedPondId != null
+                                            ? const Color(0xFF0066CC)
+                                            : Colors.grey[300]!,
+                                      ),
+                                      borderRadius: BorderRadius.circular(12),
+                                      color: _selectedPondId != null
+                                          ? const Color(0xFFF3F7FF)
+                                          : Colors.white,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          Icons.water,
+                                          size: 20,
+                                          color: _selectedPondId != null
+                                              ? const Color(0xFF0066CC)
+                                              : Colors.grey,
+                                        ),
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                          child: Text(
+                                            _selectedPondName ??
+                                                'Tap to select a pond',
+                                            style: TextStyle(
+                                              fontSize: 15,
+                                              fontWeight:
+                                                  _selectedPondId != null
+                                                  ? FontWeight.w600
+                                                  : FontWeight.normal,
+                                              color: _selectedPondId != null
+                                                  ? const Color(0xFF0066CC)
+                                                  : Colors.grey,
+                                            ),
+                                          ),
+                                        ),
+                                        Icon(
+                                          Icons.arrow_drop_down,
+                                          color: _selectedPondId != null
+                                              ? const Color(0xFF0066CC)
+                                              : Colors.grey,
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
                                 const SizedBox(height: 16),
+                                const Text(
+                                  'Enter the amount of feed (kg) used:',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    color: Colors.grey,
+                                  ),
+                                ),
+                                const SizedBox(height: 16),
+
+                                // Feed Input Fields
+                                _buildFeedInput(
+                                  'Fry Mash',
+                                  _fryMashKgController,
+                                  fryMashPrice,
+                                  fryMashCost,
+                                ),
+                                const SizedBox(height: 12),
+                                _buildFeedInput(
+                                  'Booster',
+                                  _boosterKgController,
+                                  boosterPrice,
+                                  boosterCost,
+                                ),
+                                const SizedBox(height: 12),
+                                _buildFeedInput(
+                                  'Starter',
+                                  _starterKgController,
+                                  starterPrice,
+                                  starterCost,
+                                ),
+                                const SizedBox(height: 12),
+                                _buildFeedInput(
+                                  'Grower',
+                                  _growerKgController,
+                                  growerPrice,
+                                  growerCost,
+                                ),
+                                const SizedBox(height: 12),
+                                _buildFeedInput(
+                                  'Finisher',
+                                  _finisherKgController,
+                                  finisherPrice,
+                                  finisherCost,
+                                ),
+
+                                const SizedBox(height: 20),
+
+                                // Calculate Button
                                 SizedBox(
                                   width: double.infinity,
-                                  child: ElevatedButton.icon(
-                                    onPressed: _saveToHistory,
-                                    icon: const Icon(Icons.save, size: 20),
-                                    label: const Text('Save to History'),
+                                  height: 50,
+                                  child: ElevatedButton(
+                                    onPressed: _calculateCosts,
                                     style: ElevatedButton.styleFrom(
-                                      backgroundColor: Colors.white,
-                                      foregroundColor: const Color(0xFF0066CC),
-                                      padding: const EdgeInsets.symmetric(vertical: 12),
+                                      backgroundColor: const Color(0xFF0066CC),
+                                      foregroundColor: Colors.white,
                                       shape: RoundedRectangleBorder(
                                         borderRadius: BorderRadius.circular(12),
+                                      ),
+                                      elevation: 0,
+                                    ),
+                                    child: const Text(
+                                      'Calculate Total Cost',
+                                      style: TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w600,
                                       ),
                                     ),
                                   ),
@@ -1480,178 +1431,290 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                               ],
                             ),
                           ),
-                          const SizedBox(height: 20),
-                        ],
 
-                        // History Section
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            const Text(
-                              'Feed Cost History',
-                              style: TextStyle(
-                                fontSize: 20,
-                                fontWeight: FontWeight.bold,
-                                color: Color(0xFF1A1A1A),
-                              ),
-                            ),
-                            GestureDetector(
-                              onTap: () => _showPondPicker(isForCalculator: false),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFF3F7FF),
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(
-                                    color: const Color(0xFF0066CC).withOpacity(0.3),
-                                  ),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(Icons.filter_list, size: 16, color: Color(0xFF0066CC)),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      _historyPondId == null
-                                          ? 'All Ponds'
-                                          : _ponds.firstWhere(
-                                              (p) => p['id'] == _historyPondId,
-                                              orElse: () => {'id': '', 'name': 'All Ponds'},
-                                            )['name'] ?? 'All Ponds',
-                                      style: const TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w600,
-                                        color: Color(0xFF0066CC),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 4),
-                                    const Icon(Icons.arrow_drop_down, size: 18, color: Color(0xFF0066CC)),
+                          const SizedBox(height: 20),
+
+                          // Total Cost Display (only show when calculated)
+                          if (totalCost > 0) ...[
+                            Container(
+                              padding: const EdgeInsets.all(24),
+                              decoration: BoxDecoration(
+                                gradient: const LinearGradient(
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                  colors: [
+                                    Color(0xFF0066CC),
+                                    Color(0xFF00B4D8),
                                   ],
                                 ),
+                                borderRadius: BorderRadius.circular(20),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: const Color(
+                                      0xFF0066CC,
+                                    ).withOpacity(0.3),
+                                    blurRadius: 20,
+                                    offset: const Offset(0, 10),
+                                  ),
+                                ],
+                              ),
+                              child: Column(
+                                children: [
+                                  const Text(
+                                    'Total Feed Cost',
+                                    style: TextStyle(
+                                      fontSize: 16,
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    '₱${totalCost.toStringAsFixed(2)}',
+                                    style: const TextStyle(
+                                      fontSize: 40,
+                                      fontWeight: FontWeight.bold,
+                                      color: Colors.white,
+                                      letterSpacing: -1,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 16),
+                                  SizedBox(
+                                    width: double.infinity,
+                                    child: ElevatedButton.icon(
+                                      onPressed: _saveToHistory,
+                                      icon: const Icon(Icons.save, size: 20),
+                                      label: const Text('Save to History'),
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: Colors.white,
+                                        foregroundColor: const Color(
+                                          0xFF0066CC,
+                                        ),
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 12,
+                                        ),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            12,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
+                            const SizedBox(height: 20),
                           ],
-                        ),
-                        const SizedBox(height: 16),
 
-                        // History List with StreamBuilder for real-time updates
-                        StreamBuilder<QuerySnapshot>(
-                          stream: _buildHistoryStream(),
-                          builder: (context, snapshot) {
-                            if (snapshot.hasError) {
-                              return Container(
-                                padding: const EdgeInsets.all(40),
-                                decoration: BoxDecoration(
-                                  color: Colors.white,
-                                  borderRadius: BorderRadius.circular(20),
+                          // History Section
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text(
+                                'Feed Cost History',
+                                style: TextStyle(
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.bold,
+                                  color: Color(0xFF1A1A1A),
                                 ),
-                                child: Center(
-                                  child: Column(
+                              ),
+                              GestureDetector(
+                                onTap: () =>
+                                    _showPondPicker(isForCalculator: false),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 8,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFF3F7FF),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: const Color(
+                                        0xFF0066CC,
+                                      ).withOpacity(0.3),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      Icon(
-                                        Icons.error_outline,
-                                        size: 60,
-                                        color: Colors.red[300],
+                                      const Icon(
+                                        Icons.filter_list,
+                                        size: 16,
+                                        color: Color(0xFF0066CC),
                                       ),
-                                      const SizedBox(height: 16),
+                                      const SizedBox(width: 6),
                                       Text(
-                                        'Error loading history',
-                                        style: TextStyle(
-                                          fontSize: 16,
-                                          color: Colors.grey[600],
+                                        _historyPondId == null
+                                            ? 'All Ponds'
+                                            : _ponds.firstWhere(
+                                                    (p) =>
+                                                        p['id'] ==
+                                                        _historyPondId,
+                                                    orElse: () => {
+                                                      'id': '',
+                                                      'name': 'All Ponds',
+                                                    },
+                                                  )['name'] ??
+                                                  'All Ponds',
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                          color: Color(0xFF0066CC),
                                         ),
                                       ),
-                                      const SizedBox(height: 8),
-                                      Text(
-                                        snapshot.error.toString().contains('index')
-                                            ? 'Database index required. Check console.'
-                                            : 'Please try again later',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: Colors.grey[500],
-                                        ),
-                                        textAlign: TextAlign.center,
+                                      const SizedBox(width: 4),
+                                      const Icon(
+                                        Icons.arrow_drop_down,
+                                        size: 18,
+                                        color: Color(0xFF0066CC),
                                       ),
                                     ],
                                   ),
                                 ),
-                              );
-                            }
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 16),
 
-                            if (snapshot.connectionState == ConnectionState.waiting) {
-                              return Container(
-                                padding: const EdgeInsets.all(40),
-                                decoration: BoxDecoration(
-                                  color: Colors.white,
-                                  borderRadius: BorderRadius.circular(20),
-                                ),
-                                child: const Center(
-                                  child: CircularProgressIndicator(),
-                                ),
-                              );
-                            }
-
-                            if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
-                              return Container(
-                                padding: const EdgeInsets.all(40),
-                                decoration: BoxDecoration(
-                                  color: Colors.white,
-                                  borderRadius: BorderRadius.circular(20),
-                                ),
-                                child: Center(
-                                  child: Column(
-                                    children: [
-                                      Icon(
-                                        Icons.history,
-                                        size: 60,
-                                        color: Colors.grey[300],
-                                      ),
-                                      const SizedBox(height: 16),
-                                      Text(
-                                        'No history yet',
-                                        style: TextStyle(
-                                          fontSize: 16,
-                                          color: Colors.grey[600],
-                                        ),
-                                      ),
-                                    ],
+                          // History List with StreamBuilder for real-time updates
+                          StreamBuilder<QuerySnapshot>(
+                            stream: _buildHistoryStream(),
+                            builder: (context, snapshot) {
+                              if (snapshot.hasError) {
+                                return Container(
+                                  padding: const EdgeInsets.all(40),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(20),
                                   ),
+                                  child: Center(
+                                    child: Column(
+                                      children: [
+                                        Icon(
+                                          Icons.error_outline,
+                                          size: 60,
+                                          color: Colors.red[300],
+                                        ),
+                                        const SizedBox(height: 16),
+                                        Text(
+                                          'Error loading history',
+                                          style: TextStyle(
+                                            fontSize: 16,
+                                            color: Colors.grey[600],
+                                          ),
+                                        ),
+                                        const SizedBox(height: 8),
+                                        Text(
+                                          snapshot.error.toString().contains(
+                                                'index',
+                                              )
+                                              ? 'Database index required. Check console.'
+                                              : 'Please try again later',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: Colors.grey[500],
+                                          ),
+                                          textAlign: TextAlign.center,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              }
+
+                              if (snapshot.connectionState ==
+                                  ConnectionState.waiting) {
+                                return Container(
+                                  padding: const EdgeInsets.all(40),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(20),
+                                  ),
+                                  child: const Center(
+                                    child: CircularProgressIndicator(),
+                                  ),
+                                );
+                              }
+
+                              if (!snapshot.hasData ||
+                                  snapshot.data!.docs.isEmpty) {
+                                return Container(
+                                  padding: const EdgeInsets.all(40),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(20),
+                                  ),
+                                  child: Center(
+                                    child: Column(
+                                      children: [
+                                        Icon(
+                                          Icons.history,
+                                          size: 60,
+                                          color: Colors.grey[300],
+                                        ),
+                                        const SizedBox(height: 16),
+                                        Text(
+                                          'No history yet',
+                                          style: TextStyle(
+                                            fontSize: 16,
+                                            color: Colors.grey[600],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              }
+
+                              // Convert snapshot to list of feed history records
+                              final feedHistory = snapshot.data!.docs.map((
+                                doc,
+                              ) {
+                                final data = doc.data() as Map<String, dynamic>;
+                                return {
+                                  'id': doc.id,
+                                  'date': (data['date'] as Timestamp).toDate(),
+                                  'fryMash': (data['fryMash'] ?? 0).toDouble(),
+                                  'booster': (data['booster'] ?? 0).toDouble(),
+                                  'starter': (data['starter'] ?? 0).toDouble(),
+                                  'grower': (data['grower'] ?? 0).toDouble(),
+                                  'finisher': (data['finisher'] ?? 0)
+                                      .toDouble(),
+                                  'fryMashPrice': (data['fryMashPrice'] ?? 15.0)
+                                      .toDouble(),
+                                  'boosterPrice': (data['boosterPrice'] ?? 16.0)
+                                      .toDouble(),
+                                  'starterPrice':
+                                      (data['starterPrice'] ?? 15.75)
+                                          .toDouble(),
+                                  'growerPrice': (data['growerPrice'] ?? 15.0)
+                                      .toDouble(),
+                                  'finisherPrice':
+                                      (data['finisherPrice'] ?? 16.0)
+                                          .toDouble(),
+                                  'total': (data['total'] ?? 0).toDouble(),
+                                  'pondName': data['pondName'] as String?,
+                                };
+                              }).toList();
+
+                              // Sort by date descending (most recent first)
+                              feedHistory.sort(
+                                (a, b) => (b['date'] as DateTime).compareTo(
+                                  a['date'] as DateTime,
                                 ),
                               );
-                            }
 
-                            // Convert snapshot to list of feed history records
-                            final feedHistory = snapshot.data!.docs.map((doc) {
-                              final data = doc.data() as Map<String, dynamic>;
-                              return {
-                                'id': doc.id,
-                                'date': (data['date'] as Timestamp).toDate(),
-                                'fryMash': (data['fryMash'] ?? 0).toDouble(),
-                                'booster': (data['booster'] ?? 0).toDouble(),
-                                'starter': (data['starter'] ?? 0).toDouble(),
-                                'grower': (data['grower'] ?? 0).toDouble(),
-                                'finisher': (data['finisher'] ?? 0).toDouble(),
-                                'fryMashPrice': (data['fryMashPrice'] ?? 15.0).toDouble(),
-                                'boosterPrice': (data['boosterPrice'] ?? 16.0).toDouble(),
-                                'starterPrice': (data['starterPrice'] ?? 15.75).toDouble(),
-                                'growerPrice': (data['growerPrice'] ?? 15.0).toDouble(),
-                                'finisherPrice': (data['finisherPrice'] ?? 16.0).toDouble(),
-                                'total': (data['total'] ?? 0).toDouble(),
-                                'pondName': data['pondName'] as String?,
-                              };
-                            }).toList();
+                              return Column(
+                                children: feedHistory
+                                    .map((record) => _buildHistoryCard(record))
+                                    .toList(),
+                              );
+                            },
+                          ),
 
-                            // Sort by date descending (most recent first)
-                            feedHistory.sort((a, b) => (b['date'] as DateTime).compareTo(a['date'] as DateTime));
-
-                            return Column(
-                              children: feedHistory.map((record) => _buildHistoryCard(record)).toList(),
-                            );
-                          },
-                        ),
-
-                        const SizedBox(height: 20),
-
+                          const SizedBox(height: 20),
                         ] else
                           Container(
                             width: double.infinity,
@@ -1754,7 +1817,10 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
               GestureDetector(
                 onTap: () => _editPrice(feedType, pricePerKg),
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
                     color: const Color(0xFFF3F7FF),
                     borderRadius: BorderRadius.circular(6),
@@ -1844,7 +1910,9 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       builder: (context) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: const Text('Delete Entry'),
-        content: const Text('Are you sure you want to delete this calculation?'),
+        content: const Text(
+          'Are you sure you want to delete this calculation?',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -1901,7 +1969,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     DateTime date = record['date'];
     String dateStr = '${date.month}/${date.day}/${date.year}';
     String? pondName = record['pondName'] as String?;
-    
+
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(20),
@@ -1993,11 +2061,31 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           const SizedBox(height: 16),
           const Divider(height: 1),
           const SizedBox(height: 16),
-          _buildHistoryItem('Fry Mash', record['fryMash'], record['fryMashPrice'] ?? fryMashPrice),
-          _buildHistoryItem('Booster', record['booster'], record['boosterPrice'] ?? boosterPrice),
-          _buildHistoryItem('Starter', record['starter'], record['starterPrice'] ?? starterPrice),
-          _buildHistoryItem('Grower', record['grower'], record['growerPrice'] ?? growerPrice),
-          _buildHistoryItem('Finisher', record['finisher'], record['finisherPrice'] ?? finisherPrice),
+          _buildHistoryItem(
+            'Fry Mash',
+            record['fryMash'],
+            record['fryMashPrice'] ?? fryMashPrice,
+          ),
+          _buildHistoryItem(
+            'Booster',
+            record['booster'],
+            record['boosterPrice'] ?? boosterPrice,
+          ),
+          _buildHistoryItem(
+            'Starter',
+            record['starter'],
+            record['starterPrice'] ?? starterPrice,
+          ),
+          _buildHistoryItem(
+            'Grower',
+            record['grower'],
+            record['growerPrice'] ?? growerPrice,
+          ),
+          _buildHistoryItem(
+            'Finisher',
+            record['finisher'],
+            record['finisherPrice'] ?? finisherPrice,
+          ),
         ],
       ),
     );
@@ -2005,7 +2093,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
 
   Widget _buildHistoryItem(String name, double kg, double pricePerKg) {
     if (kg == 0) return const SizedBox.shrink();
-    
+
     double cost = kg * pricePerKg;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
@@ -2014,10 +2102,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         children: [
           Text(
             '$name:',
-            style: const TextStyle(
-              fontSize: 14,
-              color: Colors.grey,
-            ),
+            style: const TextStyle(fontSize: 14, color: Colors.grey),
           ),
           Text(
             '${kg.toStringAsFixed(0)} kg × ₱${pricePerKg.toStringAsFixed(2)} = ₱${cost.toStringAsFixed(0)}',

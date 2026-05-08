@@ -402,8 +402,10 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
     if (!mounted) {
       return;
     }
-    Navigator.of(context, rootNavigator: true)
-        .pushNamedAndRemoveUntil('/home', (route) => false);
+    Navigator.of(
+      context,
+      rootNavigator: true,
+    ).pushNamedAndRemoveUntil('/home', (route) => false);
   }
 
   Future<void> _saveSamplingResults(String uid) async {
@@ -586,14 +588,11 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
     required String majorityStage,
   }) async {
     final ref = _samplingSessionRef(uid, pondId, sessionId);
-    await ref.set(
-      {
-        'status': 'complete',
-        'completedAt': FieldValue.serverTimestamp(),
-        'majorityStage': majorityStage,
-      },
-      SetOptions(merge: true),
-    );
+    await ref.set({
+      'status': 'complete',
+      'completedAt': FieldValue.serverTimestamp(),
+      'majorityStage': majorityStage,
+    }, SetOptions(merge: true));
   }
 
   Future<ScanRecord?> _computeSamplingMajority({
@@ -633,7 +632,8 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
     double maxAvgConfidence = -1;
     for (final entry in byStage.entries) {
       final count = entry.value.length;
-      final avgConfidence = entry.value
+      final avgConfidence =
+          entry.value
               .map((r) => r.confidence)
               .fold<double>(0, (sum, v) => sum + v) /
           count;
@@ -707,9 +707,9 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
         const GetOptions(source: Source.cache),
       );
       if (pondsSnapshot.docs.isEmpty) {
-        pondsSnapshot = await pondsQuery
-            .get()
-            .timeout(const Duration(seconds: 4));
+        pondsSnapshot = await pondsQuery.get().timeout(
+          const Duration(seconds: 4),
+        );
       }
     } catch (e) {
       if (mounted) {

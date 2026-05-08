@@ -5,7 +5,7 @@ import 'package:tilapia_manager/services/network_resilience.dart';
 
 class ScanRepository {
   ScanRepository({FirebaseFirestore? firestore})
-      : _firestore = firestore ?? FirebaseFirestore.instance;
+    : _firestore = firestore ?? FirebaseFirestore.instance;
 
   final FirebaseFirestore _firestore;
 
@@ -64,10 +64,7 @@ class ScanRepository {
     };
 
     await runWithRetry(
-      () => pondRef.set(
-        {'latestScan': latestPayload},
-        SetOptions(merge: true),
-      ),
+      () => pondRef.set({'latestScan': latestPayload}, SetOptions(merge: true)),
     );
 
     return scanRef.id;
@@ -99,10 +96,9 @@ class ScanRepository {
         scanId: latestScanDoc.id,
       );
 
-      await _pondsRef(uid).doc(pondDoc.id).set(
-        {'latestScan': latestSummary.toMap()},
-        SetOptions(merge: true),
-      );
+      await _pondsRef(uid).doc(pondDoc.id).set({
+        'latestScan': latestSummary.toMap(),
+      }, SetOptions(merge: true));
     }
   }
 }

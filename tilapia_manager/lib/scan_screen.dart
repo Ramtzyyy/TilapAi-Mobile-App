@@ -225,13 +225,14 @@ class _ScanScreenState extends State<ScanScreen> {
             Navigator.pushNamed(
               context,
               '/scan-preview',
-              arguments: {
-                ...samplingArgs,
-                'imagePath': image.path,
-              },
+              arguments: {...samplingArgs, 'imagePath': image.path},
             );
           } else {
-            Navigator.pushNamed(context, '/scan-preview', arguments: image.path);
+            Navigator.pushNamed(
+              context,
+              '/scan-preview',
+              arguments: image.path,
+            );
           }
         }
       }

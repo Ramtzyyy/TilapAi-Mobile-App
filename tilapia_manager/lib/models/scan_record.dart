@@ -48,7 +48,8 @@ class ScanRecord {
     return ScanRecord(
       size: _asDouble(map['size']) ?? 0,
       representativeSizeCm:
-          _asDouble(map['representativeSizeCm']) ?? (_asDouble(map['size']) ?? 0),
+          _asDouble(map['representativeSizeCm']) ??
+          (_asDouble(map['size']) ?? 0),
       sizeRangeCm: map['sizeRangeCm'] as String?,
       weightRangeG: map['weightRangeG'] as String?,
       sizeMode: map['sizeMode'] as String?,
@@ -70,8 +71,7 @@ class ScanRecord {
   }
 
   factory ScanRecord.fromAnalysisMap(
-    Map<String, dynamic> analysis,
-    {
+    Map<String, dynamic> analysis, {
     required String scanType,
     String? imageUrl,
     String? pondName,
@@ -81,7 +81,8 @@ class ScanRecord {
     return ScanRecord(
       size: _asDouble(analysis['size']) ?? 0,
       representativeSizeCm:
-          _asDouble(analysis['representativeSizeCm']) ?? (_asDouble(analysis['size']) ?? 0),
+          _asDouble(analysis['representativeSizeCm']) ??
+          (_asDouble(analysis['size']) ?? 0),
       sizeRangeCm: analysis['sizeRangeCm'] as String?,
       weightRangeG: analysis['weightRangeG'] as String?,
       sizeMode: analysis['sizeMode'] as String?,
