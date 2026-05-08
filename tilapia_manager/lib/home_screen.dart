@@ -58,6 +58,9 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _weeklySummaryWasCached = false;
   String? _aiConfigError;
   final Map<String, ImageProvider> _thumbnailProviderCache = {};
+  int _alertCount = 0;
+  String _alertSummary = 'No alerts';
+  String _alertDetails = 'All ponds on track';
 
   static const Map<String, List<int>> _stageDurationDays = {
     'fry': [14, 16],
@@ -66,6 +69,15 @@ class _HomeScreenState extends State<HomeScreen> {
     'starter': [30, 35],
     'grower': [33, 38],
     'finisher': [30, 40],
+  };
+
+  static const Map<String, int> _stageEndDay = {
+    'fry': 16,
+    'frymash': 16,
+    'booster': 46,
+    'starter': 79,
+    'grower': 114,
+    'finisher': 149,
   };
 
   static const Map<String, String> _nextFeedLabel = {
@@ -156,6 +168,65 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  void _showAlertDetails() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.grey[300],
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'Alerts',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF1A1A1A),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                _alertSummary,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF334455),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                _alertDetails,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: Colors.grey[700],
+                  height: 1.4,
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   Future<void> _backfillLatestScanSummaries() async {
     if (_latestScanBackfillStarted) return;
     _latestScanBackfillStarted = true;
@@ -203,6 +274,8 @@ class _HomeScreenState extends State<HomeScreen> {
         });
       }
 
+      unawaited(_loadAlertInsights(uid));
+
       unawaited(_flushPendingScans(uid));
     } catch (e) {
       debugPrint('Failed to load ponds: $e');
@@ -240,6 +313,123 @@ class _HomeScreenState extends State<HomeScreen> {
       }
     } catch (e) {
       debugPrint('Pending scan sync skipped: $e');
+    }
+  }
+
+  Future<void> _loadAlertInsights(String uid) async {
+    try {
+      final ponds = await _homeDashboardService.loadPondsForFeedStages(uid);
+      final now = DateTime.now();
+      String? underperformingPond;
+      int maxOverdueDays = 0;
+      final List<String> scanAlerts = [];
+
+      for (final pond in ponds) {
+        final latest = pond.latestScan;
+        if (latest == null || latest.scannedAt == null) {
+          scanAlerts.add(pond.name);
+          continue;
+        }
+
+        final lastScanAgeDays = now.difference(latest.scannedAt!).inDays;
+        if (lastScanAgeDays >= 14) {
+          scanAlerts.add(pond.name);
+        }
+
+        final pondId = pond.id;
+        if (pondId == null) {
+          continue;
+        }
+
+        final firstScanDate =
+            await _loadFirstScanDate(uid, pondId) ?? latest.scannedAt;
+        if (firstScanDate == null) {
+          continue;
+        }
+
+        final stageKey = _normalizeStageKey(latest.stage);
+        final endDay = _stageEndDay[stageKey];
+        if (endDay == null) {
+          continue;
+        }
+
+        int dayIndex = now.difference(firstScanDate).inDays + 1;
+        if (dayIndex < 1) {
+          dayIndex = 1;
+        }
+        if (dayIndex > endDay) {
+          final overdueDays = dayIndex - endDay;
+          if (overdueDays > maxOverdueDays) {
+            maxOverdueDays = overdueDays;
+            underperformingPond = pond.name;
+          }
+        }
+      }
+
+      final List<String> alertParts = [];
+      int alertCount = 0;
+      if (underperformingPond != null) {
+        alertParts.add('Underperforming: $underperformingPond');
+        alertCount += 1;
+      }
+      if (scanAlerts.isNotEmpty) {
+        final display = scanAlerts.take(3).join(', ');
+        final suffix = scanAlerts.length > 3
+            ? ' +${scanAlerts.length - 3} more'
+            : '';
+        alertParts.add('Need scan: $display$suffix');
+        alertCount += scanAlerts.length;
+      }
+
+      final summary = alertCount == 0
+          ? 'No alerts'
+          : '$alertCount alert${alertCount == 1 ? '' : 's'}';
+      final details = alertParts.isEmpty
+          ? 'All ponds on track'
+          : alertParts.join(' • ');
+
+      if (mounted) {
+        setState(() {
+          _alertCount = alertCount;
+          _alertSummary = summary;
+          _alertDetails = details;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _alertCount = 0;
+          _alertSummary = 'Alerts unavailable';
+          _alertDetails = 'Unable to load alert insights';
+        });
+      }
+    }
+  }
+
+  Future<DateTime?> _loadFirstScanDate(String uid, String pondId) async {
+    final scansRef = FirebaseFirestore.instance
+        .collection('users')
+        .doc(uid)
+        .collection('ponds')
+        .doc(pondId)
+        .collection('scans')
+        .orderBy('scannedAt', descending: false)
+        .limit(1);
+
+    try {
+      var snapshot = await scansRef.get(
+        const GetOptions(source: Source.cache),
+      );
+      if (snapshot.docs.isEmpty) {
+        snapshot = await scansRef.get();
+      }
+      if (snapshot.docs.isEmpty) {
+        return null;
+      }
+      final data = snapshot.docs.first.data();
+      return _asDateTime(data['scannedAt']);
+    } catch (_) {
+      return null;
     }
   }
 
@@ -1355,15 +1545,15 @@ class _HomeScreenState extends State<HomeScreen> {
                                 icon: Icons.notifications_outlined,
                                 iconColor: const Color(0xFF0066CC),
                                 iconBgColor: const Color(0xFFE3F2FD),
-                                value: 'Alerts',
+                                value: _alertSummary,
                                 label: 'Notifications',
-                                trend: 'Tap to view',
+                                subtitle: _alertDetails,
+                                trend: _alertCount > 0
+                                    ? 'Action needed'
+                                    : 'Up to date',
                                 trendColor: const Color(0xFF0066CC),
                                 onTap: () {
-                                  Navigator.pushNamed(
-                                    context,
-                                    '/notifications',
-                                  );
+                                  _showAlertDetails();
                                 },
                               ),
                             ),

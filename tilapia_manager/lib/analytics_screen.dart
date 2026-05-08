@@ -652,12 +652,12 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                 Expanded(
                   child: _buildDecisionCard(
                     icon: Icons.warning_amber,
-                    title: 'Scan Stagnant Alert',
+                    title: '14-Day Scan Alert',
                     value: _stagnationAlertCount.toString(),
                     color: const Color(0xFFC62828),
                     subtitle: _stagnationPonds.isEmpty
-                        ? 'No alerts'
-                        : _stagnationPonds.join(', '),
+                        ? 'All ponds scanned within 14 days'
+                        : 'Need scan: ${_stagnationPonds.join(', ')}',
                   ),
                 ),
               ],
