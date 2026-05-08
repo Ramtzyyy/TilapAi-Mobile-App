@@ -26,6 +26,22 @@ class ScanRepository {
     );
   }
 
+  Future<String> saveScanOnly({
+    required String uid,
+    required String pondId,
+    required ScanRecord scanRecord,
+  }) async {
+    final pondRef = _pondsRef(uid).doc(pondId);
+    final scanRef = await runWithRetry(
+      () => pondRef.collection('scans').add({
+        ...scanRecord.toMap(),
+        'scannedAt': FieldValue.serverTimestamp(),
+      }),
+    );
+
+    return scanRef.id;
+  }
+
   Future<String> saveScanAndLatestWithSummary({
     required String uid,
     required String pondId,

@@ -26,6 +26,21 @@ class _ScanScreenState extends State<ScanScreen> {
   final ImagePicker _picker = ImagePicker();
   int _selectedIndex = 1; // Scan tab is selected
   CaptureProfile _captureProfile = CaptureProfile.auto;
+  bool _samplingArgsLoaded = false;
+  Map<String, dynamic>? _samplingArgs;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_samplingArgsLoaded) {
+      return;
+    }
+    final args = ModalRoute.of(context)?.settings.arguments;
+    if (args is Map && args['isSampling'] == true) {
+      _samplingArgs = Map<String, dynamic>.from(args);
+    }
+    _samplingArgsLoaded = true;
+  }
 
   _CaptureSettings _resolveCaptureSettings() {
     if (_captureProfile == CaptureProfile.highQuality) {
@@ -205,7 +220,19 @@ class _ScanScreenState extends State<ScanScreen> {
       if (image != null) {
         if (mounted) {
           // Navigate to pre     view/analysis screen
-          Navigator.pushNamed(context, '/scan-preview', arguments: image.path);
+          final samplingArgs = _samplingArgs;
+          if (samplingArgs != null) {
+            Navigator.pushNamed(
+              context,
+              '/scan-preview',
+              arguments: {
+                ...samplingArgs,
+                'imagePath': image.path,
+              },
+            );
+          } else {
+            Navigator.pushNamed(context, '/scan-preview', arguments: image.path);
+          }
         }
       }
     } catch (e) {

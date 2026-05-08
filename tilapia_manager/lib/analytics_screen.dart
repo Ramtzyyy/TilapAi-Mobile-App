@@ -18,6 +18,24 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   int _selectedIndex = 2; // Analytics tab is selected
   final AiAssistantService _aiAssistantService = AiAssistantService();
 
+  static const Map<String, int> _stageEndDay = {
+    'fry': 16,
+    'frymash': 16,
+    'booster': 46,
+    'starter': 79,
+    'grower': 114,
+    'finisher': 149,
+  };
+
+  static const Map<String, List<int>> _harvestRangeByStage = {
+    'fry': [133, 148],
+    'frymash': [133, 148],
+    'booster': [103, 133],
+    'starter': [65, 70],
+    'grower': [33, 38],
+    'finisher': [0, 35],
+  };
+
   // Controllers for input fields
   final TextEditingController _fryMashKgController = TextEditingController();
   final TextEditingController _boosterKgController = TextEditingController();
@@ -102,7 +120,14 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     String fastestName = 'No scan data yet';
     double bestScore = -1;
     String underperformingName = 'No scan data yet';
-    double worstScore = double.infinity;
+    String? underperformingStage;
+    int? underperformingEndDay;
+    int? underperformingDayIndex;
+    int maxOverdueDays = 0;
+    bool hasEligibleStage = false;
+    bool hasOverdue = false;
+    int maxStageNumber = 0;
+    String? maxStageLabel;
     final List<String> stagnationNames = [];
     int stageCount = 0;
     int stageSum = 0;
@@ -117,6 +142,10 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       if (stage > 0) {
         stageCount++;
         stageSum += stage;
+        if (stage > maxStageNumber) {
+          maxStageNumber = stage;
+          maxStageLabel = latest.stage;
+        }
       }
 
       final baseDate = pond.stockedDate ?? pond.createdAt ?? latest.scannedAt ?? now;
@@ -128,9 +157,32 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         bestScore = growthScore;
         fastestName = pond.name;
       }
-      if (growthScore < worstScore) {
-        worstScore = growthScore;
-        underperformingName = pond.name;
+      final pondId = pond.id;
+      if (pondId != null) {
+        final firstScanDate =
+            await _loadFirstScanDate(uid, pondId) ?? latest.scannedAt;
+        if (firstScanDate != null) {
+          final stageKey = _normalizeStageKey(latest.stage);
+          final endDay = _stageEndDay[stageKey];
+          if (endDay != null) {
+            hasEligibleStage = true;
+            int dayIndex = now.difference(firstScanDate).inDays + 1;
+            if (dayIndex < 1) {
+              dayIndex = 1;
+            }
+            if (dayIndex > endDay) {
+              hasOverdue = true;
+              final overdueDays = dayIndex - endDay;
+              if (overdueDays > maxOverdueDays) {
+                maxOverdueDays = overdueDays;
+                underperformingName = pond.name;
+                underperformingStage = latest.stage;
+                underperformingEndDay = endDay;
+                underperformingDayIndex = dayIndex;
+              }
+            }
+          }
+        }
       }
 
       final lastScanAgeDays = latest.scannedAt == null
@@ -141,13 +193,27 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       }
     }
 
+    if (!hasEligibleStage) {
+      underperformingName = 'Need more scans';
+    } else if (!hasOverdue) {
+      underperformingName = 'On track';
+    } else if (underperformingStage != null &&
+        underperformingEndDay != null &&
+        underperformingDayIndex != null) {
+      underperformingName =
+          'Overdue: $underperformingName (${underperformingStage!} > day ${underperformingEndDay!}, day ${underperformingDayIndex!})';
+    }
+
     String harvestEtaLabel = 'Need more stage scans';
-    if (stageCount > 0) {
-      final avgStage = stageSum / stageCount;
-      final remainingStages = (5 - avgStage).clamp(0, 5);
-      final etaDays = (remainingStages * 21).round();
-      final etaDate = now.add(Duration(days: etaDays));
-      harvestEtaLabel = '${etaDate.month}/${etaDate.day}/${etaDate.year}';
+    if (stageCount > 0 && maxStageLabel != null) {
+      final stageKey = _normalizeStageKey(maxStageLabel!);
+      final range = _harvestRangeByStage[stageKey];
+      if (range != null) {
+        final minDate = now.add(Duration(days: range.first));
+        final maxDate = now.add(Duration(days: range.last));
+        harvestEtaLabel =
+            '${_formatDate(minDate)} - ${_formatDate(maxDate)}';
+      }
     }
 
     final spend = <String, double>{
@@ -224,12 +290,60 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     return 0;
   }
 
+  DateTime? _asDateTime(dynamic value) {
+    if (value is Timestamp) {
+      return value.toDate();
+    }
+    if (value is DateTime) {
+      return value;
+    }
+    if (value is String) {
+      return DateTime.tryParse(value);
+    }
+    return null;
+  }
+
+  String _normalizeStageKey(String value) {
+    return value.toLowerCase().replaceAll(RegExp(r'[^a-z]'), '');
+  }
+
+  Future<DateTime?> _loadFirstScanDate(String uid, String pondId) async {
+    final scansRef = FirebaseFirestore.instance
+        .collection('users')
+        .doc(uid)
+        .collection('ponds')
+        .doc(pondId)
+        .collection('scans')
+        .orderBy('scannedAt', descending: false)
+        .limit(1);
+
+    try {
+      var snapshot = await scansRef.get(
+        const GetOptions(source: Source.cache),
+      );
+      if (snapshot.docs.isEmpty) {
+        snapshot = await scansRef.get();
+      }
+      if (snapshot.docs.isEmpty) {
+        return null;
+      }
+      final data = snapshot.docs.first.data();
+      return _asDateTime(data['scannedAt']);
+    } catch (_) {
+      return null;
+    }
+  }
+
   String _formatPeso(double amount) => '₱${amount.toStringAsFixed(0)}';
 
   String _formatSummaryUpdatedAt(DateTime time) {
     final hh = time.hour.toString().padLeft(2, '0');
     final mm = time.minute.toString().padLeft(2, '0');
     return '${time.month}/${time.day} $hh:$mm';
+  }
+
+  String _formatDate(DateTime date) {
+    return '${date.month}/${date.day}/${date.year}';
   }
 
   Future<Map<String, dynamic>> _buildWeeklySummaryMetrics() async {
@@ -531,7 +645,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                 Expanded(
                   child: _buildDecisionCard(
                     icon: Icons.warning_amber,
-                    title: 'Stage Stagnation Alerts',
+                    title: 'Scan Stagnant Alert',
                     value: _stagnationAlertCount.toString(),
                     color: const Color(0xFFC62828),
                     subtitle: _stagnationPonds.isEmpty

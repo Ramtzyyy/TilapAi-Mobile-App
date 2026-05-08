@@ -18,6 +18,7 @@ class ScanRecord {
   final String? imageUrl;
   final String? pondName;
   final String? scanType;
+  final String? samplingSessionId;
   final int? framesAnalyzed;
   final DateTime? scannedAt;
 
@@ -38,6 +39,7 @@ class ScanRecord {
     this.imageUrl,
     this.pondName,
     this.scanType,
+    this.samplingSessionId,
     this.framesAnalyzed,
     this.scannedAt,
   });
@@ -61,6 +63,7 @@ class ScanRecord {
       imageUrl: map['imageUrl'] as String?,
       pondName: map['pondName'] as String?,
       scanType: map['scanType'] as String?,
+      samplingSessionId: map['samplingSessionId'] as String?,
       framesAnalyzed: _asInt(map['framesAnalyzed']),
       scannedAt: _asDateTime(map['scannedAt']),
     );
@@ -73,6 +76,7 @@ class ScanRecord {
     String? imageUrl,
     String? pondName,
     int? framesAnalyzed,
+    String? samplingSessionId,
   }) {
     return ScanRecord(
       size: _asDouble(analysis['size']) ?? 0,
@@ -92,6 +96,7 @@ class ScanRecord {
       imageUrl: imageUrl,
       pondName: pondName,
       scanType: scanType,
+      samplingSessionId: samplingSessionId,
       framesAnalyzed: framesAnalyzed ?? _asInt(analysis['framesAnalyzed']),
     );
   }
@@ -114,6 +119,7 @@ class ScanRecord {
       'imageUrl': imageUrl,
       'pondName': pondName,
       'scanType': scanType,
+      'samplingSessionId': samplingSessionId,
       'framesAnalyzed': framesAnalyzed,
       'scannedAt': scannedAt,
     };

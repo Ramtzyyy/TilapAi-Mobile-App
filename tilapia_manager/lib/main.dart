@@ -102,9 +102,21 @@ class MyApp extends StatelessWidget {
         '/forgot': (_) => const ForgotPasswordScreen(),
         '/scan': (_) => ScanScreen(), // Added route for ScanPreviewScreen
         '/scan-preview': (context) {
-          final imagePath =
-              ModalRoute.of(context)!.settings.arguments as String;
-          return ScanPreviewScreen(imagePath: imagePath);
+          final args = ModalRoute.of(context)!.settings.arguments;
+          if (args is String) {
+            return ScanPreviewScreen(imagePath: args);
+          }
+          if (args is Map) {
+            return ScanPreviewScreen(
+              imagePath: args['imagePath'] as String,
+              isSampling: args['isSampling'] == true,
+              samplingPondId: args['samplingPondId'] as String?,
+              samplingPondName: args['samplingPondName'] as String?,
+              samplingSessionId: args['samplingSessionId'] as String?,
+              samplingTargetCount: (args['samplingTargetCount'] as int?) ?? 10,
+            );
+          }
+          throw StateError('scan-preview route arguments are invalid');
         },
         '/video-preview': (context) {
           final videoPath =

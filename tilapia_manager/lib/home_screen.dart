@@ -59,6 +59,27 @@ class _HomeScreenState extends State<HomeScreen> {
   String? _aiConfigError;
   final Map<String, ImageProvider> _thumbnailProviderCache = {};
 
+  static const Map<String, List<int>> _stageDurationDays = {
+    'fry': [14, 16],
+    'frymash': [14, 16],
+    'booster': [28, 30],
+    'starter': [30, 35],
+    'grower': [33, 38],
+    'finisher': [30, 40],
+  };
+
+  static const Map<String, String> _nextFeedLabel = {
+    'fry': 'Booster',
+    'frymash': 'Booster',
+    'booster': 'Starter',
+    'starter': 'Grower',
+    'grower': 'Finisher',
+    'finisher': 'Harvest',
+  };
+
+  static const int _samplingIntervalDays = 15;
+  static const int _samplingTargetCount = 10;
+
   bool get _pendingSyncInProgress => _pendingSyncController.isSyncInProgress;
   int get _pendingSyncCount => _pendingSyncController.pendingCount;
 
@@ -400,15 +421,6 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       final pondData = await _homeDashboardService.loadPondsForFeedStages(uid);
 
-      for (final pond in pondData.take(6)) {
-        final scan = pond.latestScan;
-        final imageUrl = scan?.imageUrl;
-        if (imageUrl == null || imageUrl.isEmpty) {
-          continue;
-        }
-        unawaited(precacheImage(_getThumbnailProvider(imageUrl), context));
-      }
-
       if (!mounted) return;
       Navigator.pop(context); // dismiss loading
 
@@ -425,6 +437,9 @@ class _HomeScreenState extends State<HomeScreen> {
         );
         return;
       }
+
+      final samplingStatusByPondId =
+          await _loadSamplingStatusByPond(uid, pondData);
 
       showModalBottomSheet(
         context: context,
@@ -472,104 +487,124 @@ class _HomeScreenState extends State<HomeScreen> {
                           final pond = pondData[index];
                           final scan = pond.latestScan;
                           final stage = scan?.stage ?? 'No scan yet';
-                          final imageUrl = scan?.imageUrl;
                           final scannedAt = scan?.scannedAt;
+                          final stageKey = _normalizeStageKey(stage);
+                          final samplingStatus = pond.id != null
+                              ? samplingStatusByPondId[pond.id!]
+                              : null;
 
-                          return Container(
-                            margin: const EdgeInsets.only(bottom: 12),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(16),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withOpacity(0.06),
-                                  blurRadius: 12,
-                                  offset: const Offset(0, 4),
-                                ),
-                              ],
-                              border: Border.all(
-                                color: Colors.grey.withOpacity(0.12),
-                              ),
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.all(14),
-                              child: Row(
-                                children: [
-                                  // Photo or placeholder
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(12),
-                                    child:
-                                        imageUrl != null && imageUrl.isNotEmpty
-                                        ? Image(
-                                            image: _getThumbnailProvider(
-                                              imageUrl,
-                                            ),
-                                            width: 72,
-                                            height: 72,
-                                            fit: BoxFit.cover,
-                                            filterQuality: FilterQuality.low,
-                                            errorBuilder: (_, __, ___) =>
-                                                _buildPhotoPlaceholder(),
-                                          )
-                                        : _buildPhotoPlaceholder(),
-                                  ),
-                                  const SizedBox(width: 14),
-                                  // Pond info
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          pond.name,
-                                          style: const TextStyle(
-                                            fontSize: 16,
-                                            fontWeight: FontWeight.w700,
-                                            color: Color(0xFF1A1A1A),
-                                          ),
-                                        ),
-                                        if (scannedAt != null)
-                                          Padding(
-                                            padding: const EdgeInsets.only(
-                                              top: 2,
-                                            ),
-                                            child: Text(
-                                              'Scanned: ${_formatDate(scannedAt)}',
-                                              style: TextStyle(
-                                                fontSize: 11,
-                                                color: Colors.grey[400],
-                                              ),
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-                                  ),
-                                  // Feed stage badge
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 18,
-                                      vertical: 14,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: scan != null
-                                          ? const Color(
-                                              0xFF00B4D8,
-                                            ).withOpacity(0.12)
-                                          : Colors.grey.withOpacity(0.1),
-                                      borderRadius: BorderRadius.circular(14),
-                                    ),
-                                    child: Text(
-                                      stage,
-                                      style: TextStyle(
-                                        fontSize: 18,
-                                        fontWeight: FontWeight.w800,
-                                        color: scan != null
-                                            ? const Color(0xFF00B4D8)
-                                            : Colors.grey,
-                                      ),
-                                    ),
+                          return GestureDetector(
+                            onTap: () => _showPondScanHistory(pond),
+                            child: Container(
+                              margin: const EdgeInsets.only(bottom: 12),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(16),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withOpacity(0.06),
+                                    blurRadius: 12,
+                                    offset: const Offset(0, 4),
                                   ),
                                 ],
+                                border: Border.all(
+                                  color: Colors.grey.withOpacity(0.12),
+                                ),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.all(14),
+                                child: Row(
+                                  children: [
+                                    // Pond info
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            pond.name,
+                                            style: const TextStyle(
+                                              fontSize: 16,
+                                              fontWeight: FontWeight.w700,
+                                              color: Color(0xFF1A1A1A),
+                                            ),
+                                          ),
+                                          if (scannedAt != null)
+                                            Padding(
+                                              padding: const EdgeInsets.only(
+                                                top: 2,
+                                              ),
+                                              child: Text(
+                                                'Scanned: ${_formatDate(scannedAt)}',
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  color: Colors.grey[400],
+                                                ),
+                                              ),
+                                            ),
+                                          if (samplingStatus != null)
+                                            Padding(
+                                              padding: const EdgeInsets.only(
+                                                top: 6,
+                                              ),
+                                              child: Text(
+                                                samplingStatus,
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: samplingStatus
+                                                          .toLowerCase()
+                                                          .contains('need')
+                                                      ? const Color(0xFFD84315)
+                                                      : const Color(0xFF2E7D32),
+                                                ),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                    // Feed stage badge
+                                    GestureDetector(
+                                      onTap: (stageKey == 'starter' ||
+                                              stageKey == 'grower')
+                                          ? () => _startSamplingSession(
+                                                pond,
+                                                stage,
+                                              )
+                                          : null,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 18,
+                                          vertical: 14,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: scan != null
+                                              ? const Color(
+                                                  0xFF00B4D8,
+                                                ).withOpacity(0.12)
+                                              : Colors.grey.withOpacity(0.1),
+                                          borderRadius:
+                                              BorderRadius.circular(14),
+                                        ),
+                                        child: Text(
+                                          stage,
+                                          style: TextStyle(
+                                            fontSize: 18,
+                                            fontWeight: FontWeight.w800,
+                                            color: scan != null
+                                                ? const Color(0xFF00B4D8)
+                                                : Colors.grey,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    const Icon(
+                                      Icons.chevron_right,
+                                      color: Colors.grey,
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           );
@@ -616,6 +651,378 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       child: const Icon(Icons.phishing, color: Color(0xFF00B4D8), size: 32),
     );
+  }
+
+  Future<Map<String, String>> _loadSamplingStatusByPond(
+    String uid,
+    List<Pond> ponds,
+  ) async {
+    final Map<String, String> result = {};
+    final futures = ponds.map((pond) async {
+      final pondId = pond.id;
+      final stageKey = _normalizeStageKey(pond.latestScan?.stage ?? '');
+      if (pondId == null || (stageKey != 'starter' && stageKey != 'grower')) {
+        return;
+      }
+
+      final session = await _loadLatestSamplingSession(uid, pondId);
+      result[pondId] = _buildSamplingStatusText(
+        sessionDate: session?.lastSampleAt,
+        sessionCount: session?.count ?? 0,
+      );
+    }).toList();
+
+    await Future.wait(futures);
+    return result;
+  }
+
+  Future<_SamplingSession?> _loadLatestSamplingSession(
+    String uid,
+    String pondId,
+  ) async {
+    final ref = FirebaseFirestore.instance
+        .collection('users')
+        .doc(uid)
+        .collection('ponds')
+        .doc(pondId)
+        .collection('sampling_sessions')
+        .orderBy('lastSampleAt', descending: true)
+        .limit(1);
+
+    final snapshot = await ref.get();
+    if (snapshot.docs.isEmpty) {
+      return null;
+    }
+
+    final data = snapshot.docs.first.data();
+    return _SamplingSession(
+      lastSampleAt: _asDateTime(data['lastSampleAt']) ??
+          _asDateTime(data['completedAt']) ??
+          _asDateTime(data['startedAt']),
+      count: (data['count'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  String _buildSamplingStatusText({
+    required DateTime? sessionDate,
+    required int sessionCount,
+  }) {
+    if (sessionDate == null) {
+      return 'Need sampling';
+    }
+
+    if (sessionCount < 7) {
+      return 'Resampling - need more at least 7 new scan';
+    }
+
+    final now = DateTime.now();
+    final daysSince = now.difference(sessionDate).inDays;
+    if (daysSince >= _samplingIntervalDays) {
+      return 'Need sampling';
+    }
+
+    final daysLeft = _samplingIntervalDays - daysSince;
+    final label = daysLeft == 1 ? 'day' : 'days';
+    return 'On track • resample in $daysLeft $label';
+  }
+
+  Future<void> _startSamplingSession(Pond pond, String stage) async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    final pondId = pond.id;
+    if (uid == null || pondId == null) {
+      return;
+    }
+
+    try {
+      final sessionRef = FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .collection('ponds')
+          .doc(pondId)
+          .collection('sampling_sessions')
+          .doc();
+
+      await sessionRef.set({
+        'startedAt': FieldValue.serverTimestamp(),
+        'count': 0,
+        'targetCount': _samplingTargetCount,
+        'status': 'active',
+        'stageAtStart': stage,
+        'pondName': pond.name,
+      });
+
+      if (!mounted) return;
+
+      Navigator.pushNamed(
+        context,
+        '/scan',
+        arguments: {
+          'isSampling': true,
+          'samplingPondId': pondId,
+          'samplingPondName': pond.name,
+          'samplingSessionId': sessionRef.id,
+          'samplingTargetCount': _samplingTargetCount,
+        },
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Unable to start sampling: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
+  Future<void> _showPondScanHistory(Pond pond) async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const Center(child: CircularProgressIndicator()),
+    );
+
+    try {
+      final scans = await _loadPondScanHistory(uid, pond.id);
+      if (!mounted) return;
+      Navigator.pop(context);
+
+      showModalBottomSheet(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: (ctx) {
+          return DraggableScrollableSheet(
+            initialChildSize: 0.75,
+            minChildSize: 0.5,
+            maxChildSize: 0.95,
+            builder: (_, scrollController) {
+              return Container(
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                ),
+                child: Column(
+                  children: [
+                    const SizedBox(height: 12),
+                    Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Colors.grey[300],
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Text(
+                        'Scan History • ${pond.name}',
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF1A1A1A),
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: scans.isEmpty
+                          ? const Center(
+                              child: Text(
+                                'No scans yet.',
+                                style: TextStyle(color: Colors.grey),
+                              ),
+                            )
+                          : ListView.builder(
+                              controller: scrollController,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 4,
+                              ),
+                              itemCount: scans.length,
+                              itemBuilder: (context, index) {
+                                final entry = scans[index];
+                                return Container(
+                                  margin: const EdgeInsets.only(bottom: 12),
+                                  padding: const EdgeInsets.all(14),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(16),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black.withOpacity(0.05),
+                                        blurRadius: 10,
+                                        offset: const Offset(0, 4),
+                                      ),
+                                    ],
+                                    border: Border.all(
+                                      color: Colors.grey.withOpacity(0.12),
+                                    ),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Scan Date: ${entry['date']}',
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          color: Color(0xFF334455),
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        'Feed: ${entry['stage']}',
+                                        style: const TextStyle(
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFF1A1A1A),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        entry['next'] as String,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          color: Colors.grey[700],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          );
+        },
+      );
+    } catch (e) {
+      if (mounted) {
+        Navigator.pop(context);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Unable to load scan history: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<List<Map<String, String>>> _loadPondScanHistory(
+    String uid,
+    String? pondId,
+  ) async {
+    if (pondId == null) {
+      return [];
+    }
+
+    final scansRef = FirebaseFirestore.instance
+        .collection('users')
+        .doc(uid)
+        .collection('ponds')
+        .doc(pondId)
+        .collection('scans')
+        .orderBy('scannedAt', descending: false)
+        .limit(60);
+
+    final snapshot = await scansRef.get();
+    if (snapshot.docs.isEmpty) {
+      return [];
+    }
+
+    final List<_ScanEntry> entries = [];
+    for (final doc in snapshot.docs) {
+      final data = doc.data();
+      final scannedAt = _asDateTime(data['scannedAt']);
+      final stage = (data['stage'] as String?)?.trim();
+      if (scannedAt == null || stage == null || stage.isEmpty) {
+        continue;
+      }
+      entries.add(
+        _ScanEntry(
+          scannedAt: scannedAt,
+          stage: stage,
+        ),
+      );
+    }
+
+    if (entries.isEmpty) {
+      return [];
+    }
+
+    entries.sort((a, b) => a.scannedAt.compareTo(b.scannedAt));
+
+    DateTime? stageStart;
+    String? currentStageKey;
+    final List<Map<String, String>> result = [];
+
+    final now = DateTime.now();
+
+    for (final entry in entries) {
+      final stageKey = _normalizeStageKey(entry.stage);
+      if (currentStageKey != stageKey) {
+        currentStageKey = stageKey;
+        stageStart = entry.scannedAt;
+      }
+
+      final stageRange = _stageDurationDays[stageKey];
+      final nextFeed = _nextFeedLabel[stageKey];
+        final daysInStage = stageStart == null
+          ? 0
+          : now.difference(stageStart).inDays;
+      final minLeft = stageRange == null
+          ? null
+          : (stageRange.first - daysInStage).clamp(0, 999);
+      final maxLeft = stageRange == null
+          ? null
+          : (stageRange.last - daysInStage).clamp(0, 999);
+
+      String nextText;
+      if (stageRange == null || nextFeed == null) {
+        nextText = 'Next feed: N/A';
+      } else if (maxLeft == 0) {
+        nextText = stageKey == 'finisher'
+            ? 'Ready: harvest now'
+            : 'Ready: change to $nextFeed';
+      } else if (stageKey == 'finisher') {
+        nextText = 'Next: Harvest in ~${minLeft}-${maxLeft} days';
+      } else {
+        nextText = 'Next: $nextFeed in ~${minLeft}-${maxLeft} days';
+      }
+
+      result.add({
+        'date': _formatDate(entry.scannedAt),
+        'stage': entry.stage,
+        'next': nextText,
+      });
+    }
+
+    return result.reversed.toList(growable: false);
+  }
+
+  String _normalizeStageKey(String value) {
+    return value.toLowerCase().replaceAll(RegExp(r'[^a-z]'), '');
+  }
+
+  DateTime? _asDateTime(dynamic value) {
+    if (value is Timestamp) {
+      return value.toDate();
+    }
+    if (value is DateTime) {
+      return value;
+    }
+    if (value is String) {
+      return DateTime.tryParse(value);
+    }
+    return null;
   }
 
   String _formatDate(DateTime date) {
@@ -1212,4 +1619,19 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
   }
+}
+
+// Lightweight scan entry for history rendering.
+class _ScanEntry {
+  final DateTime scannedAt;
+  final String stage;
+
+  const _ScanEntry({required this.scannedAt, required this.stage});
+}
+
+class _SamplingSession {
+  final DateTime? lastSampleAt;
+  final int count;
+
+  const _SamplingSession({required this.lastSampleAt, required this.count});
 }

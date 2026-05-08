@@ -17,8 +17,21 @@ import 'package:image/image.dart' as img;
 
 class ScanPreviewScreen extends StatefulWidget {
   final String imagePath;
+  final bool isSampling;
+  final String? samplingPondId;
+  final String? samplingPondName;
+  final String? samplingSessionId;
+  final int samplingTargetCount;
 
-  const ScanPreviewScreen({super.key, required this.imagePath});
+  const ScanPreviewScreen({
+    super.key,
+    required this.imagePath,
+    this.isSampling = false,
+    this.samplingPondId,
+    this.samplingPondName,
+    this.samplingSessionId,
+    this.samplingTargetCount = 10,
+  });
 
   @override
   State<ScanPreviewScreen> createState() => _ScanPreviewScreenState();
@@ -34,6 +47,7 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
   bool _isUnknownNonTilapia = false;
   bool _isAiExplanationLoading = false;
   bool _aiExplanationWasCached = false;
+  bool _savedOffline = false;
   String _errorMessage = '';
   String? _aiExplanationText;
   String? _aiExplanationError;
@@ -144,6 +158,7 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
       _aiExplanationText = null;
       _aiExplanationError = null;
       _aiExplanationWasCached = false;
+      _savedOffline = false;
     });
 
     try {
@@ -383,23 +398,319 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
     Navigator.pop(context);
   }
 
+  void _navigateHome() {
+    if (!mounted) {
+      return;
+    }
+    Navigator.of(context, rootNavigator: true)
+        .pushNamedAndRemoveUntil('/home', (route) => false);
+  }
+
+  Future<void> _saveSamplingResults(String uid) async {
+    final pondId = widget.samplingPondId;
+    final pondName = widget.samplingPondName;
+    final sessionId = widget.samplingSessionId;
+    if (pondId == null || sessionId == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Sampling session is missing. Please try again.'),
+            backgroundColor: Colors.red,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      return;
+    }
+
+    String? imageUrl;
+    try {
+      try {
+        final imageFile = File(widget.imagePath);
+        final appDir = await getApplicationDocumentsDirectory();
+        final scanDir = Directory('${appDir.path}/scans/$uid');
+        if (!await scanDir.exists()) await scanDir.create(recursive: true);
+        final localPath =
+            '${scanDir.path}/${DateTime.now().millisecondsSinceEpoch}.jpg';
+        await imageFile.copy(localPath);
+        imageUrl = localPath;
+      } catch (e) {
+        debugPrint('Failed to save image locally: $e');
+      }
+
+      final scanRecord = ScanRecord.fromAnalysisMap(
+        _analysisResults,
+        scanType: 'sampling',
+        imageUrl: imageUrl,
+        pondName: pondName,
+        samplingSessionId: sessionId,
+      );
+
+      await _scanRepository.saveScanOnly(
+        uid: uid,
+        pondId: pondId,
+        scanRecord: scanRecord,
+      );
+
+      final count = await _incrementSamplingSession(
+        uid: uid,
+        pondId: pondId,
+        sessionId: sessionId,
+        targetCount: widget.samplingTargetCount,
+      );
+
+      if (count < widget.samplingTargetCount) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Sampling saved ($count/${widget.samplingTargetCount}). Continue scanning.',
+              ),
+              backgroundColor: const Color(0xFF0066CC),
+              behavior: SnackBarBehavior.floating,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+          );
+          Navigator.pop(context);
+        }
+        return;
+      }
+
+      final majorityRecord = await _computeSamplingMajority(
+        uid: uid,
+        pondId: pondId,
+        sessionId: sessionId,
+      );
+
+      if (majorityRecord == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Unable to compute sampling majority.'),
+              backgroundColor: Colors.red,
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+        return;
+      }
+
+      final summaryRecord = _copyScanRecordWithOverrides(
+        majorityRecord,
+        scanType: 'sampling_summary',
+        framesAnalyzed: widget.samplingTargetCount,
+        imageUrl: null,
+        pondName: pondName,
+      );
+
+      await _scanRepository.saveScanAndLatestWithSummary(
+        uid: uid,
+        pondId: pondId,
+        scanRecord: summaryRecord,
+        latestSummary: summaryRecord.toLatestScanSummary(),
+      );
+
+      await _finalizeSamplingSession(
+        uid: uid,
+        pondId: pondId,
+        sessionId: sessionId,
+        majorityStage: summaryRecord.stage,
+      );
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Sampling complete. Stage updated.'),
+            backgroundColor: Color(0xFF4CAF50),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        _navigateHome();
+      }
+    } catch (e) {
+      debugPrint('Error saving sampling results: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to save sampling scan: $e'),
+            backgroundColor: Colors.red,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    }
+  }
+
+  DocumentReference<Map<String, dynamic>> _samplingSessionRef(
+    String uid,
+    String pondId,
+    String sessionId,
+  ) {
+    return FirebaseFirestore.instance
+        .collection('users')
+        .doc(uid)
+        .collection('ponds')
+        .doc(pondId)
+        .collection('sampling_sessions')
+        .doc(sessionId);
+  }
+
+  Future<int> _incrementSamplingSession({
+    required String uid,
+    required String pondId,
+    required String sessionId,
+    required int targetCount,
+  }) async {
+    final ref = _samplingSessionRef(uid, pondId, sessionId);
+    return FirebaseFirestore.instance.runTransaction((txn) async {
+      final snapshot = await txn.get(ref);
+      final current = snapshot.data();
+      final count = (current?['count'] as int? ?? 0) + 1;
+      final updates = {
+        'count': count,
+        'lastSampleAt': FieldValue.serverTimestamp(),
+        'status': count >= targetCount ? 'complete' : 'active',
+        if (count >= targetCount) 'completedAt': FieldValue.serverTimestamp(),
+      };
+      txn.set(ref, updates, SetOptions(merge: true));
+      return count;
+    });
+  }
+
+  Future<void> _finalizeSamplingSession({
+    required String uid,
+    required String pondId,
+    required String sessionId,
+    required String majorityStage,
+  }) async {
+    final ref = _samplingSessionRef(uid, pondId, sessionId);
+    await ref.set(
+      {
+        'status': 'complete',
+        'completedAt': FieldValue.serverTimestamp(),
+        'majorityStage': majorityStage,
+      },
+      SetOptions(merge: true),
+    );
+  }
+
+  Future<ScanRecord?> _computeSamplingMajority({
+    required String uid,
+    required String pondId,
+    required String sessionId,
+  }) async {
+    final scansSnapshot = await FirebaseFirestore.instance
+        .collection('users')
+        .doc(uid)
+        .collection('ponds')
+        .doc(pondId)
+        .collection('scans')
+        .where('samplingSessionId', isEqualTo: sessionId)
+        .get();
+
+    if (scansSnapshot.docs.isEmpty) {
+      return null;
+    }
+
+    final Map<String, List<ScanRecord>> byStage = {};
+    for (final doc in scansSnapshot.docs) {
+      final record = ScanRecord.fromMap(doc.data());
+      final stageKey = record.stage.trim();
+      if (stageKey.isEmpty) {
+        continue;
+      }
+      byStage.putIfAbsent(stageKey, () => []).add(record);
+    }
+
+    if (byStage.isEmpty) {
+      return null;
+    }
+
+    String? majorityStage;
+    int maxCount = 0;
+    double maxAvgConfidence = -1;
+    for (final entry in byStage.entries) {
+      final count = entry.value.length;
+      final avgConfidence = entry.value
+              .map((r) => r.confidence)
+              .fold<double>(0, (sum, v) => sum + v) /
+          count;
+      if (count > maxCount ||
+          (count == maxCount && avgConfidence > maxAvgConfidence)) {
+        maxCount = count;
+        maxAvgConfidence = avgConfidence;
+        majorityStage = entry.key;
+      }
+    }
+
+    final candidates = byStage[majorityStage] ?? [];
+    if (candidates.isEmpty) {
+      return null;
+    }
+
+    candidates.sort((a, b) => b.confidence.compareTo(a.confidence));
+    return candidates.first;
+  }
+
+  ScanRecord _copyScanRecordWithOverrides(
+    ScanRecord source, {
+    String? scanType,
+    int? framesAnalyzed,
+    String? imageUrl,
+    String? pondName,
+  }) {
+    return ScanRecord(
+      size: source.size,
+      representativeSizeCm: source.representativeSizeCm,
+      sizeRangeCm: source.sizeRangeCm,
+      weightRangeG: source.weightRangeG,
+      sizeMode: source.sizeMode,
+      confidence: source.confidence,
+      stage: source.stage,
+      stageNumber: source.stageNumber,
+      feedType: source.feedType,
+      feedAmount: source.feedAmount,
+      feedFrequency: source.feedFrequency,
+      nextStage: source.nextStage,
+      daysToNextStage: source.daysToNextStage,
+      imageUrl: imageUrl ?? source.imageUrl,
+      pondName: pondName ?? source.pondName,
+      scanType: scanType ?? source.scanType,
+      framesAnalyzed: framesAnalyzed ?? source.framesAnalyzed,
+      scannedAt: source.scannedAt,
+    );
+  }
+
   Future<void> _saveResults() async {
     if (_analysisResults.isEmpty) return;
 
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return;
 
+    if (widget.isSampling) {
+      await _saveSamplingResults(uid);
+      return;
+    }
+
     late QuerySnapshot<Map<String, dynamic>> pondsSnapshot;
     try {
-      // Fetch user's ponds
-      pondsSnapshot = await runWithRetry(
-        () => FirebaseFirestore.instance
-            .collection('users')
-            .doc(uid)
-            .collection('ponds')
-            .orderBy('name')
-            .get(),
+      final pondsQuery = FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .collection('ponds')
+          .orderBy('name');
+
+      // Prefer cached ponds to avoid long offline delays.
+      pondsSnapshot = await pondsQuery.get(
+        const GetOptions(source: Source.cache),
       );
+      if (pondsSnapshot.docs.isEmpty) {
+        pondsSnapshot = await pondsQuery
+            .get()
+            .timeout(const Duration(seconds: 4));
+      }
     } catch (e) {
       if (mounted) {
         final message = friendlyFirestoreMessage(
@@ -519,8 +830,7 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
             ),
           ),
         );
-
-        Navigator.pushNamedAndRemoveUntil(context, '/home', (route) => false);
+        _navigateHome();
       }
     } catch (e) {
       debugPrint('Error saving results: $e');
@@ -562,11 +872,9 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
               ),
             );
 
-            Navigator.pushNamedAndRemoveUntil(
-              context,
-              '/home',
-              (route) => false,
-            );
+            setState(() {
+              _savedOffline = true;
+            });
           }
           return;
         } catch (queueError) {
@@ -621,10 +929,12 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
                   ),
                   if (_showResults)
                     IconButton(
-                      onPressed: _saveResults,
-                      icon: const Icon(
-                        Icons.check,
-                        color: Color(0xFF4CAF50),
+                      onPressed: _savedOffline ? _navigateHome : _saveResults,
+                      icon: Icon(
+                        _savedOffline ? Icons.arrow_back : Icons.check,
+                        color: _savedOffline
+                            ? Colors.white
+                            : const Color(0xFF4CAF50),
                         size: 28,
                       ),
                     ),
@@ -1007,7 +1317,7 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
               Expanded(
                 child: _buildInfoCard(
                   icon: Icons.layers,
-                  label: 'Predicted Growth Stage',
+                  label: 'Predicted Feed Stage',
                   value: _analysisResults['stage'],
                   color: const Color(0xFF00B4D8),
                 ),
@@ -1218,9 +1528,9 @@ class _ScanPreviewScreenState extends State<ScanPreviewScreen> {
               const SizedBox(width: 16),
               Expanded(
                 child: ElevatedButton.icon(
-                  onPressed: _saveResults,
-                  icon: const Icon(Icons.save),
-                  label: const Text('Save'),
+                  onPressed: _savedOffline ? _navigateHome : _saveResults,
+                  icon: Icon(_savedOffline ? Icons.arrow_back : Icons.save),
+                  label: Text(_savedOffline ? 'Back' : 'Save'),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF0066CC),
                     foregroundColor: Colors.white,

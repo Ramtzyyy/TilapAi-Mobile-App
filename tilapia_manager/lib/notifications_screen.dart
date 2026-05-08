@@ -105,7 +105,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       final hasMore = stagnantPondNames.length > 3;
       notifications.add(
         FarmNotificationItem(
-          title: 'Stage Stagnation Alert',
+          title: 'Scan Stagnant Alert',
           message:
               '${stagnantPondNames.length} pond(s) have no recent progress scan for 14+ days: $preview${hasMore ? ', ...' : ''}.',
           icon: Icons.warning_amber_rounded,
