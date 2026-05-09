@@ -417,9 +417,7 @@ class _HomeScreenState extends State<HomeScreen> {
         .limit(1);
 
     try {
-      var snapshot = await scansRef.get(
-        const GetOptions(source: Source.cache),
-      );
+      var snapshot = await scansRef.get(const GetOptions(source: Source.cache));
       if (snapshot.docs.isEmpty) {
         snapshot = await scansRef.get();
       }
