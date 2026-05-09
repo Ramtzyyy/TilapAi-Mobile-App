@@ -24,8 +24,8 @@ class PondDetailScreen extends StatefulWidget {
 }
 
 class _PondDetailScreenState extends State<PondDetailScreen> {
-  static const int _minFishPerSqm = 3;
-  static const int _maxFishPerSqm = 5;
+  static const int _defaultMinFishPerCubicMeter = 5;
+  static const int _defaultMaxFishPerCubicMeter = 6;
 
   late final PondRepository _pondRepository;
   AiAssistantService? _aiAssistantService;
@@ -39,8 +39,17 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
   DateTime? _compareUpdatedAt;
   bool _compareWasCached = false;
 
-  int _recommendedMinFish(double areaSqm) => (areaSqm * _minFishPerSqm).round();
-  int _recommendedMaxFish(double areaSqm) => (areaSqm * _maxFishPerSqm).round();
+  int _recommendedMinFish(double areaSqm) {
+    final minFishPerCubicMeter =
+        _pondData?.stockingMinPerCubicMeter ?? _defaultMinFishPerCubicMeter;
+    return (areaSqm * minFishPerCubicMeter).round();
+  }
+
+  int _recommendedMaxFish(double areaSqm) {
+    final maxFishPerCubicMeter =
+        _pondData?.stockingMaxPerCubicMeter ?? _defaultMaxFishPerCubicMeter;
+    return (areaSqm * maxFishPerCubicMeter).round();
+  }
 
   @override
   void initState() {
@@ -188,7 +197,7 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
       context: context,
       builder: (context) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Update Pond Area'),
+        title: const Text('Update Pond Volume'),
         content: TextField(
           controller: controller,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -196,7 +205,7 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
             FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
           ],
           decoration: InputDecoration(
-            labelText: 'Area (sqm)',
+            labelText: 'Volume (m³)',
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
           ),
           autofocus: true,
@@ -225,10 +234,12 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: const Text('Please enter a valid area greater than 0.'),
+            content: const Text('Please enter a valid volume greater than 0.'),
             backgroundColor: Colors.red,
             behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
           ),
         );
       }
@@ -250,10 +261,12 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: const Text('Pond area updated!'),
+            content: const Text('Pond volume updated!'),
             backgroundColor: const Color(0xFF4CAF50),
             behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
           ),
         );
       }
@@ -717,7 +730,7 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
         : 'Not set';
     final area = _pondData?.pondAreaSqm;
     final areaLabel = area != null
-        ? '${area.toStringAsFixed(1)} sqm'
+        ? '${area.toStringAsFixed(1)} m³'
         : 'Not set';
     final capacityLabel = area != null
         ? '${_recommendedMinFish(area)}-${_recommendedMaxFish(area)} fish'
@@ -840,7 +853,7 @@ class _PondDetailScreenState extends State<PondDetailScreen> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              'Area: $areaLabel | Capacity: $capacityLabel',
+                              'Volume: $areaLabel | Capacity: $capacityLabel',
                               style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 12,

@@ -5,6 +5,20 @@ import 'package:tilapia_manager/models/pond.dart';
 import 'package:tilapia_manager/pond_detail_screen.dart';
 import 'package:tilapia_manager/services/pond_repository.dart';
 
+class _PondTypeStockingOption {
+  final String key;
+  final String label;
+  final int minFishPerCubicMeter;
+  final int maxFishPerCubicMeter;
+
+  const _PondTypeStockingOption({
+    required this.key,
+    required this.label,
+    required this.minFishPerCubicMeter,
+    required this.maxFishPerCubicMeter,
+  });
+}
+
 class PondManagementScreen extends StatefulWidget {
   const PondManagementScreen({super.key});
 
@@ -13,15 +27,43 @@ class PondManagementScreen extends StatefulWidget {
 }
 
 class _PondManagementScreenState extends State<PondManagementScreen> {
-  static const int _minFishPerSqm = 3;
-  static const int _maxFishPerSqm = 5;
+  static const List<_PondTypeStockingOption> _pondTypeOptions = [
+    _PondTypeStockingOption(
+      key: 'standard',
+      label: 'Standard',
+      minFishPerCubicMeter: 5,
+      maxFishPerCubicMeter: 6,
+    ),
+    _PondTypeStockingOption(
+      key: 'intensive_beginner',
+      label: 'Intensive (Beginner)',
+      minFishPerCubicMeter: 15,
+      maxFishPerCubicMeter: 30,
+    ),
+    _PondTypeStockingOption(
+      key: 'intensive_pro',
+      label: 'Intensive (Pro)',
+      minFishPerCubicMeter: 30,
+      maxFishPerCubicMeter: 50,
+    ),
+  ];
 
   final PondRepository _pondRepository = PondRepository();
   List<Pond> _ponds = [];
   bool _isLoading = true;
 
-  int _recommendedMinFish(double areaSqm) => (areaSqm * _minFishPerSqm).round();
-  int _recommendedMaxFish(double areaSqm) => (areaSqm * _maxFishPerSqm).round();
+  int _recommendedMinFish(double areaSqm, _PondTypeStockingOption pondType) =>
+      (areaSqm * pondType.minFishPerCubicMeter).round();
+  int _recommendedMaxFish(double areaSqm, _PondTypeStockingOption pondType) =>
+      (areaSqm * pondType.maxFishPerCubicMeter).round();
+
+  _PondTypeStockingOption? _pondTypeByKey(String? key) {
+    if (key == null) return null;
+    for (final option in _pondTypeOptions) {
+      if (option.key == key) return option;
+    }
+    return null;
+  }
 
   double? _parseArea(String raw) {
     final normalized = raw.trim().replaceAll(',', '.');
@@ -59,211 +101,269 @@ class _PondManagementScreenState extends State<PondManagementScreen> {
     final fishCountController = TextEditingController();
     DateTime selectedDate = DateTime.now();
     double? areaSqm;
+    String? selectedPondTypeKey;
+
+    void updateSuggestedFishCount(StateSetter setDialogState) {
+      setDialogState(() {
+        areaSqm = _parseArea(areaController.text);
+        final selectedType = _pondTypeByKey(selectedPondTypeKey);
+        if (selectedType != null &&
+            areaSqm != null &&
+            areaSqm! > 0 &&
+            fishCountController.text.trim().isEmpty) {
+          final suggested =
+              ((_recommendedMinFish(areaSqm!, selectedType) +
+                          _recommendedMaxFish(areaSqm!, selectedType)) /
+                      2)
+                  .round();
+          fishCountController.text = suggested.toString();
+        }
+      });
+    }
 
     final result = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-          ),
-          title: Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFE0F7FA),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: const Icon(
-                  Icons.water,
-                  color: Color(0xFF00B4D8),
-                  size: 20,
-                ),
-              ),
-              const SizedBox(width: 12),
-              const Text('Add New Pond', style: TextStyle(fontSize: 18)),
-            ],
-          ),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
+        builder: (context, setDialogState) {
+          final selectedType = _pondTypeByKey(selectedPondTypeKey);
+          return AlertDialog(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+            ),
+            title: Row(
               children: [
-                TextField(
-                  controller: nameController,
-                  decoration: InputDecoration(
-                    labelText: 'Pond Name',
-                    hintText: 'e.g., Pond 1, East Pond',
-                    prefixIcon: const Icon(Icons.label),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: const BorderSide(
-                        color: Color(0xFF0066CC),
-                        width: 2,
-                      ),
-                    ),
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE0F7FA),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(
+                    Icons.water,
+                    color: Color(0xFF00B4D8),
+                    size: 20,
                   ),
                 ),
-                const SizedBox(height: 16),
-                TextField(
-                  controller: areaController,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                  inputFormatters: [
-                    FilteringTextInputFormatter.allow(
-                      RegExp(r'^\d*\.?\d{0,2}'),
-                    ),
-                  ],
-                  onChanged: (value) {
-                    setDialogState(() {
-                      areaSqm = _parseArea(value);
-                      if (areaSqm != null &&
-                          areaSqm! > 0 &&
-                          fishCountController.text.trim().isEmpty) {
-                        final suggested =
-                            ((_recommendedMinFish(areaSqm!) +
-                                        _recommendedMaxFish(areaSqm!)) /
-                                    2)
-                                .round();
-                        fishCountController.text = suggested.toString();
-                      }
-                    });
-                  },
-                  decoration: InputDecoration(
-                    labelText: 'Pond Area (sqm)',
-                    hintText: 'e.g., 50',
-                    prefixIcon: const Icon(Icons.square_foot),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: const BorderSide(
-                        color: Color(0xFF0066CC),
-                        width: 2,
-                      ),
-                    ),
-                  ),
-                ),
-                if (areaSqm != null && areaSqm! > 0) ...[
-                  const SizedBox(height: 12),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFE8F5E9),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: const Color(0xFFC8E6C9)),
-                    ),
-                    child: Text(
-                      'Recommended stocking: ${_recommendedMinFish(areaSqm!)}-${_recommendedMaxFish(areaSqm!)} tilapia for ${areaSqm!.toStringAsFixed(1)} sqm',
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFF1B5E20),
-                      ),
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 16),
-                TextField(
-                  controller: fishCountController,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  decoration: InputDecoration(
-                    labelText: 'Number of Fish',
-                    hintText: '0',
-                    prefixIcon: const Icon(Icons.numbers),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: const BorderSide(
-                        color: Color(0xFF0066CC),
-                        width: 2,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(
-                    Icons.calendar_today,
-                    color: Color(0xFF0066CC),
-                  ),
-                  title: const Text('Stocked Date'),
-                  subtitle: Text(
-                    '${selectedDate.month}/${selectedDate.day}/${selectedDate.year}',
-                    style: const TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  trailing: const Icon(Icons.edit, size: 20),
-                  onTap: () async {
-                    final date = await showDatePicker(
-                      context: context,
-                      initialDate: selectedDate,
-                      firstDate: DateTime(2020),
-                      lastDate: DateTime.now(),
-                    );
-                    if (date != null) {
-                      setDialogState(() {
-                        selectedDate = date;
-                      });
-                    }
-                  },
-                ),
+                const SizedBox(width: 12),
+                const Text('Add New Pond', style: TextStyle(fontSize: 18)),
               ],
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel', style: TextStyle(color: Colors.grey)),
-            ),
-            ElevatedButton(
-              onPressed: () async {
-                if (nameController.text.trim().isEmpty) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Please enter pond name')),
-                  );
-                  return;
-                }
-                final parsedArea = _parseArea(areaController.text);
-                if (parsedArea == null || parsedArea <= 0) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Please enter a valid pond area in sqm'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  DropdownButtonFormField<String>(
+                    value: selectedPondTypeKey,
+                    items: _pondTypeOptions
+                        .map(
+                          (option) => DropdownMenuItem<String>(
+                            value: option.key,
+                            child: Text(option.label),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (value) {
+                      selectedPondTypeKey = value;
+                      updateSuggestedFishCount(setDialogState);
+                    },
+                    decoration: InputDecoration(
+                      labelText: 'Pond Type',
+                      hintText: 'Select pond type',
+                      prefixIcon: const Icon(Icons.category),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(
+                          color: Color(0xFF0066CC),
+                          width: 2,
+                        ),
+                      ),
                     ),
-                  );
-                  return;
-                }
-                Navigator.pop(context, true);
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF0066CC),
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
+                  ),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: nameController,
+                    decoration: InputDecoration(
+                      labelText: 'Pond Name',
+                      hintText: 'e.g., Pond 1, East Pond',
+                      prefixIcon: const Icon(Icons.label),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(
+                          color: Color(0xFF0066CC),
+                          width: 2,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: areaController,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    inputFormatters: [
+                      FilteringTextInputFormatter.allow(
+                        RegExp(r'^\d*\.?\d{0,2}'),
+                      ),
+                    ],
+                    onChanged: (value) {
+                      updateSuggestedFishCount(setDialogState);
+                    },
+                    decoration: InputDecoration(
+                      labelText: 'Pond Volume (m³)',
+                      hintText: 'e.g., 50',
+                      prefixIcon: const Icon(Icons.square_foot),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(
+                          color: Color(0xFF0066CC),
+                          width: 2,
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (areaSqm != null &&
+                      areaSqm! > 0 &&
+                      selectedType != null) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE8F5E9),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFC8E6C9)),
+                      ),
+                      child: Text(
+                        'Recommended stocking: ${_recommendedMinFish(areaSqm!, selectedType)}-${_recommendedMaxFish(areaSqm!, selectedType)} tilapia for ${areaSqm!.toStringAsFixed(1)} m³',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF1B5E20),
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: fishCountController,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    decoration: InputDecoration(
+                      labelText: 'Number of Fish',
+                      hintText: '0',
+                      prefixIcon: const Icon(Icons.numbers),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(
+                          color: Color(0xFF0066CC),
+                          width: 2,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(
+                      Icons.calendar_today,
+                      color: Color(0xFF0066CC),
+                    ),
+                    title: const Text('Stocked Date'),
+                    subtitle: Text(
+                      '${selectedDate.month}/${selectedDate.day}/${selectedDate.year}',
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    trailing: const Icon(Icons.edit, size: 20),
+                    onTap: () async {
+                      final date = await showDatePicker(
+                        context: context,
+                        initialDate: selectedDate,
+                        firstDate: DateTime(2020),
+                        lastDate: DateTime.now(),
+                      );
+                      if (date != null) {
+                        setDialogState(() {
+                          selectedDate = date;
+                        });
+                      }
+                    },
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text(
+                  'Cancel',
+                  style: TextStyle(color: Colors.grey),
                 ),
               ),
-              child: const Text('Add Pond'),
-            ),
-          ],
-        ),
+              ElevatedButton(
+                onPressed: () async {
+                  if (nameController.text.trim().isEmpty) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Please enter pond name')),
+                    );
+                    return;
+                  }
+                  final parsedArea = _parseArea(areaController.text);
+                  if (parsedArea == null || parsedArea <= 0) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Please enter a valid pond volume in m³'),
+                      ),
+                    );
+                    return;
+                  }
+                  final selectedType = _pondTypeByKey(selectedPondTypeKey);
+                  if (selectedType == null) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Please select pond type')),
+                    );
+                    return;
+                  }
+                  Navigator.pop(context, true);
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF0066CC),
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                child: const Text('Add Pond'),
+              ),
+            ],
+          );
+        },
       ),
     );
 
     if (result == true) {
+      final selectedType = _pondTypeByKey(selectedPondTypeKey);
+      if (selectedType == null) {
+        return;
+      }
       await _addPond(
         nameController.text.trim(),
         _parseArea(areaController.text) ?? 0,
         int.tryParse(fishCountController.text) ?? 0,
         selectedDate,
+        selectedType,
       );
     }
   }
@@ -273,6 +373,7 @@ class _PondManagementScreenState extends State<PondManagementScreen> {
     double pondAreaSqm,
     int fishCount,
     DateTime stockedDate,
+    _PondTypeStockingOption selectedType,
   ) async {
     try {
       final uid = FirebaseAuth.instance.currentUser?.uid;
@@ -283,6 +384,9 @@ class _PondManagementScreenState extends State<PondManagementScreen> {
         name: name,
         fishCount: fishCount,
         pondAreaSqm: pondAreaSqm,
+        pondType: selectedType.label,
+        stockingMinPerCubicMeter: selectedType.minFishPerCubicMeter,
+        stockingMaxPerCubicMeter: selectedType.maxFishPerCubicMeter,
         stockedDate: stockedDate,
       );
 

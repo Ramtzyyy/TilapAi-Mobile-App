@@ -16,16 +16,26 @@ void main() {
     });
 
     test('fetchPonds returns typed ponds ordered by createdAt asc', () async {
-      await firestore.collection('users').doc(uid).collection('ponds').doc('b').set({
-        'name': 'Pond B',
-        'fishCount': 20,
-        'createdAt': Timestamp.fromDate(DateTime(2026, 4, 2)),
-      });
-      await firestore.collection('users').doc(uid).collection('ponds').doc('a').set({
-        'name': 'Pond A',
-        'fishCount': 10,
-        'createdAt': Timestamp.fromDate(DateTime(2026, 4, 1)),
-      });
+      await firestore
+          .collection('users')
+          .doc(uid)
+          .collection('ponds')
+          .doc('b')
+          .set({
+            'name': 'Pond B',
+            'fishCount': 20,
+            'createdAt': Timestamp.fromDate(DateTime(2026, 4, 2)),
+          });
+      await firestore
+          .collection('users')
+          .doc(uid)
+          .collection('ponds')
+          .doc('a')
+          .set({
+            'name': 'Pond A',
+            'fishCount': 10,
+            'createdAt': Timestamp.fromDate(DateTime(2026, 4, 1)),
+          });
 
       final ponds = await repository.fetchPonds(uid: uid);
 
@@ -41,6 +51,9 @@ void main() {
         name: 'New Pond',
         fishCount: 33,
         pondAreaSqm: 50,
+        pondType: 'Standard',
+        stockingMinPerCubicMeter: 5,
+        stockingMaxPerCubicMeter: 6,
         stockedDate: DateTime(2026, 4, 1),
       );
 
@@ -54,15 +67,20 @@ void main() {
       expect(snapshot.docs.length, 1);
       final data = snapshot.docs.first.data();
       expect(data['fishCount'], 33);
+      expect(data['pondType'], 'Standard');
+      expect(data['stockingMinPerCubicMeter'], 5);
+      expect(data['stockingMaxPerCubicMeter'], 6);
       expect(data['stockedDate'], isA<Timestamp>());
       expect(data.containsKey('createdAt'), isTrue);
     });
 
     test('updateFishCount and updatePondDate update pond fields', () async {
-      await firestore.collection('users').doc(uid).collection('ponds').doc('p1').set({
-        'name': 'Pond One',
-        'fishCount': 12,
-      });
+      await firestore
+          .collection('users')
+          .doc(uid)
+          .collection('ponds')
+          .doc('p1')
+          .set({'name': 'Pond One', 'fishCount': 12});
 
       await repository.updateFishCount(uid: uid, pondId: 'p1', fishCount: 99);
       await repository.updatePondDate(
@@ -85,10 +103,12 @@ void main() {
     });
 
     test('fetchPondDetailData returns pond and harvest history', () async {
-      await firestore.collection('users').doc(uid).collection('ponds').doc('p1').set({
-        'name': 'Pond One',
-        'fishCount': 42,
-      });
+      await firestore
+          .collection('users')
+          .doc(uid)
+          .collection('ponds')
+          .doc('p1')
+          .set({'name': 'Pond One', 'fishCount': 42});
 
       await firestore
           .collection('users')
@@ -98,11 +118,11 @@ void main() {
           .collection('harvests')
           .doc('h1')
           .set({
-        'fishHarvested': 5,
-        'averageWeight': 0.4,
-        'totalWeight': 2.0,
-        'harvestDate': Timestamp.fromDate(DateTime(2026, 4, 1)),
-      });
+            'fishHarvested': 5,
+            'averageWeight': 0.4,
+            'totalWeight': 2.0,
+            'harvestDate': Timestamp.fromDate(DateTime(2026, 4, 1)),
+          });
 
       await firestore
           .collection('users')
@@ -112,13 +132,16 @@ void main() {
           .collection('harvests')
           .doc('h2')
           .set({
-        'fishHarvested': 8,
-        'averageWeight': 0.5,
-        'totalWeight': 4.0,
-        'harvestDate': Timestamp.fromDate(DateTime(2026, 4, 3)),
-      });
+            'fishHarvested': 8,
+            'averageWeight': 0.5,
+            'totalWeight': 4.0,
+            'harvestDate': Timestamp.fromDate(DateTime(2026, 4, 3)),
+          });
 
-      final detail = await repository.fetchPondDetailData(uid: uid, pondId: 'p1');
+      final detail = await repository.fetchPondDetailData(
+        uid: uid,
+        pondId: 'p1',
+      );
 
       expect(detail.pond, isNotNull);
       expect(detail.pond!.name, 'Pond One');
@@ -129,9 +152,12 @@ void main() {
     });
 
     test('addHarvest and deleteHarvest mutate harvest subcollection', () async {
-      await firestore.collection('users').doc(uid).collection('ponds').doc('p1').set({
-        'name': 'Pond One',
-      });
+      await firestore
+          .collection('users')
+          .doc(uid)
+          .collection('ponds')
+          .doc('p1')
+          .set({'name': 'Pond One'});
 
       await repository.addHarvest(
         uid: uid,
@@ -155,7 +181,11 @@ void main() {
       expect(afterAdd.docs.length, 1);
 
       final harvestId = afterAdd.docs.first.id;
-      await repository.deleteHarvest(uid: uid, pondId: 'p1', harvestId: harvestId);
+      await repository.deleteHarvest(
+        uid: uid,
+        pondId: 'p1',
+        harvestId: harvestId,
+      );
 
       final afterDelete = await firestore
           .collection('users')
@@ -168,9 +198,12 @@ void main() {
     });
 
     test('deletePond removes pond document', () async {
-      await firestore.collection('users').doc(uid).collection('ponds').doc('p1').set({
-        'name': 'Pond One',
-      });
+      await firestore
+          .collection('users')
+          .doc(uid)
+          .collection('ponds')
+          .doc('p1')
+          .set({'name': 'Pond One'});
 
       await repository.deletePond(uid: uid, pondId: 'p1');
 

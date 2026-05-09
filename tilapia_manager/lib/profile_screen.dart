@@ -12,6 +12,20 @@ class ProfileScreen extends StatefulWidget {
 class _ProfileScreenState extends State<ProfileScreen> {
   int _selectedIndex = 3; // Profile tab is selected
   final user = FirebaseAuth.instance.currentUser;
+  int _alertCount = 0;
+  String _alertSummary = 'No alerts';
+  String _alertDetails = '';
+  bool _alertLoading = false;
+  String? _alertSignature;
+
+  static const Map<String, int> _stageEndDay = {
+    'fry': 16,
+    'frymash': 16,
+    'booster': 46,
+    'starter': 79,
+    'grower': 114,
+    'finisher': 149,
+  };
 
   void _onNavBarTap(int index) {
     setState(() {
@@ -81,6 +95,211 @@ class _ProfileScreenState extends State<ProfileScreen> {
         Navigator.pushNamedAndRemoveUntil(context, '/login', (route) => false);
       }
     }
+  }
+
+  void _showAlertDetails() {
+    if (_alertCount == 0) {
+      return;
+    }
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.grey[300],
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'Alerts',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF1A1A1A),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                _alertSummary,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF334455),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                _alertDetails.isEmpty ? 'No alerts' : _alertDetails,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: Colors.grey[700],
+                  height: 1.4,
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _loadAlertInsights(
+    String uid,
+    List<QueryDocumentSnapshot> pondDocs,
+  ) async {
+    if (_alertLoading) {
+      return;
+    }
+
+    final signature = pondDocs.map((doc) {
+      final data = doc.data() as Map<String, dynamic>;
+      final latest = data['latestScan'] as Map<String, dynamic>?;
+      final scannedAt = _asDateTime(latest?['scannedAt']);
+      return '${doc.id}:${scannedAt?.millisecondsSinceEpoch ?? 0}';
+    }).join('|');
+
+    if (_alertSignature == signature) {
+      return;
+    }
+
+    _alertSignature = signature;
+    _alertLoading = true;
+
+    try {
+      final now = DateTime.now();
+      final List<String> scanAlerts = [];
+      String? underperformingPond;
+      int maxOverdueDays = 0;
+
+      for (final doc in pondDocs) {
+        final data = doc.data() as Map<String, dynamic>;
+        final latest = data['latestScan'] as Map<String, dynamic>?;
+        final latestStage = (latest?['stage'] as String?) ?? '';
+        final latestScannedAt = _asDateTime(latest?['scannedAt']);
+
+        if (latestScannedAt == null) {
+          scanAlerts.add((data['name'] as String?) ?? 'Unnamed Pond');
+          continue;
+        }
+
+        final lastScanAgeDays = now.difference(latestScannedAt).inDays;
+        if (lastScanAgeDays >= 14) {
+          scanAlerts.add((data['name'] as String?) ?? 'Unnamed Pond');
+        }
+
+        final firstScanDate =
+            await _loadFirstScanDate(uid, doc.id) ?? latestScannedAt;
+        if (firstScanDate == null) {
+          continue;
+        }
+
+        final stageKey = _normalizeStageKey(latestStage);
+        final endDay = _stageEndDay[stageKey];
+        if (endDay == null) {
+          continue;
+        }
+
+        int dayIndex = now.difference(firstScanDate).inDays + 1;
+        if (dayIndex < 1) {
+          dayIndex = 1;
+        }
+        if (dayIndex > endDay) {
+          final overdueDays = dayIndex - endDay;
+          if (overdueDays > maxOverdueDays) {
+            maxOverdueDays = overdueDays;
+            underperformingPond = (data['name'] as String?) ?? 'Unnamed Pond';
+          }
+        }
+      }
+
+      final List<String> alertParts = [];
+      int alertCount = 0;
+      if (underperformingPond != null) {
+        alertParts.add('Underperforming: $underperformingPond');
+        alertCount += 1;
+      }
+      if (scanAlerts.isNotEmpty) {
+        final display = scanAlerts.take(3).join(', ');
+        final suffix = scanAlerts.length > 3
+            ? ' +${scanAlerts.length - 3} more'
+            : '';
+        alertParts.add('Need scan: $display$suffix');
+        alertCount += scanAlerts.length;
+      }
+
+      if (mounted) {
+        setState(() {
+          _alertCount = alertCount;
+          _alertSummary = alertCount == 0
+              ? 'No alerts'
+              : '$alertCount alert${alertCount == 1 ? '' : 's'}';
+          _alertDetails = alertParts.join('; ');
+        });
+      }
+    } finally {
+      _alertLoading = false;
+    }
+  }
+
+  Future<DateTime?> _loadFirstScanDate(String uid, String pondId) async {
+    final scansRef = FirebaseFirestore.instance
+        .collection('users')
+        .doc(uid)
+        .collection('ponds')
+        .doc(pondId)
+        .collection('scans')
+        .orderBy('scannedAt', descending: false)
+        .limit(1);
+
+    try {
+      var snapshot = await scansRef.get(
+        const GetOptions(source: Source.cache),
+      );
+      if (snapshot.docs.isEmpty) {
+        snapshot = await scansRef.get();
+      }
+      if (snapshot.docs.isEmpty) {
+        return null;
+      }
+      final data = snapshot.docs.first.data();
+      return _asDateTime(data['scannedAt']);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String _normalizeStageKey(String value) {
+    return value.toLowerCase().replaceAll(RegExp(r'[^a-z]'), '');
+  }
+
+  DateTime? _asDateTime(dynamic value) {
+    if (value is Timestamp) {
+      return value.toDate();
+    }
+    if (value is DateTime) {
+      return value;
+    }
+    if (value is String) {
+      return DateTime.tryParse(value);
+    }
+    return null;
   }
 
   @override
@@ -177,6 +396,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               final data = doc.data() as Map<String, dynamic>;
                               fishCount +=
                                   (data['fishCount'] as num?)?.toInt() ?? 0;
+                            }
+                            if (user != null) {
+                              _loadAlertInsights(
+                                user!.uid,
+                                pondsSnapshot.data!.docs,
+                              );
                             }
                           }
 
@@ -368,19 +593,35 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                           );
                                         },
                                       ),
-                                      const Divider(height: 1, indent: 76),
-                                      _buildSettingItem(
-                                        icon: Icons.notifications_outlined,
-                                        iconColor: const Color(0xFF00B4D8),
-                                        iconBgColor: const Color(0xFFE0F7FA),
-                                        title: 'Notifications',
-                                        onTap: () {
-                                          Navigator.pushNamed(
-                                            context,
-                                            '/notifications',
-                                          );
-                                        },
-                                      ),
+                                      if (_alertCount > 0) ...[
+                                        const Divider(height: 1, indent: 76),
+                                        _buildSettingItem(
+                                          icon: Icons.notifications_outlined,
+                                          iconColor: const Color(0xFF00B4D8),
+                                          iconBgColor: const Color(0xFFE0F7FA),
+                                          title: 'Notifications',
+                                          trailing: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                              vertical: 4,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFF00B4D8),
+                                              borderRadius:
+                                                  BorderRadius.circular(12),
+                                            ),
+                                            child: Text(
+                                              _alertCount.toString(),
+                                              style: const TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.bold,
+                                                color: Colors.white,
+                                              ),
+                                            ),
+                                          ),
+                                          onTap: _showAlertDetails,
+                                        ),
+                                      ],
                                       const Divider(height: 1, indent: 76),
                                       _buildSettingItem(
                                         icon: Icons.description_outlined,
@@ -565,6 +806,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     required Color iconBgColor,
     required String title,
     required VoidCallback onTap,
+    Widget? trailing,
   }) {
     return InkWell(
       onTap: onTap,
@@ -592,6 +834,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ),
               ),
             ),
+            if (trailing != null) ...[
+              trailing,
+              const SizedBox(width: 8),
+            ],
             const Icon(Icons.chevron_right, color: Colors.grey, size: 24),
           ],
         ),

@@ -320,20 +320,27 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       final ponds = await _homeDashboardService.loadPondsForFeedStages(uid);
       final now = DateTime.now();
-      String? underperformingPond;
-      int maxOverdueDays = 0;
-      final List<String> scanAlerts = [];
+      final List<Map<String, dynamic>> underperformingPonds = [];
+      final List<Map<String, dynamic>> scanAlerts = [];
 
       for (final pond in ponds) {
         final latest = pond.latestScan;
         if (latest == null || latest.scannedAt == null) {
-          scanAlerts.add(pond.name);
+          scanAlerts.add({
+            'name': pond.name,
+            'daysSinceScan': 999,
+            'stage': 'Unknown',
+          });
           continue;
         }
 
         final lastScanAgeDays = now.difference(latest.scannedAt!).inDays;
         if (lastScanAgeDays >= 14) {
-          scanAlerts.add(pond.name);
+          scanAlerts.add({
+            'name': pond.name,
+            'daysSinceScan': lastScanAgeDays,
+            'stage': latest.stage,
+          });
         }
 
         final pondId = pond.id;
@@ -359,25 +366,69 @@ class _HomeScreenState extends State<HomeScreen> {
         }
         if (dayIndex > endDay) {
           final overdueDays = dayIndex - endDay;
-          if (overdueDays > maxOverdueDays) {
-            maxOverdueDays = overdueDays;
-            underperformingPond = pond.name;
-          }
+          underperformingPonds.add({
+            'name': pond.name,
+            'stage': latest.stage,
+            'expectedDay': endDay,
+            'currentDay': dayIndex,
+            'overdueDays': overdueDays,
+          });
         }
       }
 
       final List<String> alertParts = [];
       int alertCount = 0;
-      if (underperformingPond != null) {
-        alertParts.add('Underperforming: $underperformingPond');
-        alertCount += 1;
+
+      // Sort underperforming ponds by overdue days (highest first)
+      if (underperformingPonds.isNotEmpty) {
+        underperformingPonds.sort(
+          (a, b) =>
+              (b['overdueDays'] as int).compareTo(a['overdueDays'] as int),
+        );
+
+        final firstThree = underperformingPonds.take(3).toList();
+        final underperformDetails = firstThree
+            .map(
+              (pond) =>
+                  '${pond['name']} (${pond['stage']}: day ${pond['currentDay']} > expected day ${pond['expectedDay']}, ${pond['overdueDays']} days overdue)',
+            )
+            .join(', ');
+
+        final suffix = underperformingPonds.length > 3
+            ? ' +${underperformingPonds.length - 3} more'
+            : '';
+        alertParts.add('Underperforming: $underperformDetails$suffix');
+        alertCount += underperformingPonds.length;
       }
+
       if (scanAlerts.isNotEmpty) {
-        final display = scanAlerts.take(3).join(', ');
+        // Sort by days since scan (descending)
+        scanAlerts.sort(
+          (a, b) =>
+              (b['daysSinceScan'] as int).compareTo(a['daysSinceScan'] as int),
+        );
+
+        final firstThree = scanAlerts.take(3).toList();
+        final scanDetails = firstThree
+            .map((alert) {
+              final days = alert['daysSinceScan'] as int;
+              // For ponds with no scan (999 days), show only pond name
+              if (days >= 999) {
+                return alert['name'] as String;
+              }
+              // For ponds with scan data, show: "PondName (stage): X days ago"
+              final daysStr = '$days days ago';
+              final stage = (alert['stage'] as String).isNotEmpty
+                  ? ' (${alert['stage']})'
+                  : '';
+              return '${alert['name']}$stage: $daysStr';
+            })
+            .join(', ');
+
         final suffix = scanAlerts.length > 3
             ? ' +${scanAlerts.length - 3} more'
             : '';
-        alertParts.add('Need scan: $display$suffix');
+        alertParts.add('Need scan: $scanDetails$suffix');
         alertCount += scanAlerts.length;
       }
 
@@ -683,6 +734,13 @@ class _HomeScreenState extends State<HomeScreen> {
                               ? samplingStatusByPondId[pond.id!]
                               : null;
 
+                          final statusText =
+                              samplingStatus?.toLowerCase() ?? '';
+                          final bool isSamplingButtonEnabled =
+                              scan != null &&
+                              (stageKey == 'starter' || stageKey == 'grower') &&
+                              !statusText.contains('on track');
+
                           return GestureDetector(
                             onTap: () => _showPondScanHistory(pond),
                             child: Container(
@@ -756,9 +814,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                     ),
                                     // Feed stage badge
                                     GestureDetector(
-                                      onTap:
-                                          (stageKey == 'starter' ||
-                                              stageKey == 'grower')
+                                      onTap: isSamplingButtonEnabled
                                           ? () => _startSamplingSession(
                                               pond,
                                               stage,
@@ -770,7 +826,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                           vertical: 14,
                                         ),
                                         decoration: BoxDecoration(
-                                          color: scan != null
+                                          color: isSamplingButtonEnabled
                                               ? const Color(
                                                   0xFF00B4D8,
                                                 ).withOpacity(0.12)
@@ -784,7 +840,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                           style: TextStyle(
                                             fontSize: 18,
                                             fontWeight: FontWeight.w800,
-                                            color: scan != null
+                                            color: isSamplingButtonEnabled
                                                 ? const Color(0xFF00B4D8)
                                                 : Colors.grey,
                                           ),

@@ -13,6 +13,15 @@ class NotificationsScreen extends StatefulWidget {
 class _NotificationsScreenState extends State<NotificationsScreen> {
   late Future<List<FarmNotificationItem>> _notificationsFuture;
 
+  static const Map<String, int> _stageEndDay = {
+    'fry': 16,
+    'frymash': 16,
+    'booster': 46,
+    'starter': 79,
+    'grower': 114,
+    'finisher': 149,
+  };
+
   @override
   void initState() {
     super.initState();
@@ -40,9 +49,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     final notifications = <FarmNotificationItem>[];
     final stagnantPondNames = <String>[];
     final starterReminders = <FarmNotificationItem>[];
-
-    String? underperformingPondName;
-    double lowestGrowthScore = double.infinity;
+    final underperformingPonds = <Map<String, dynamic>>[];
 
     for (final pond in ponds) {
       final latest = pond.latestScan;
@@ -50,19 +57,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         continue;
       }
 
-      final baseDate =
-          pond.stockedDate ?? pond.createdAt ?? latest.scannedAt ?? now;
-      final ageDays = now.difference(baseDate).inDays;
-      final safeDays = ageDays <= 0 ? 1 : ageDays;
-      final growthScore = latest.size / safeDays;
-
-      if (growthScore < lowestGrowthScore) {
-        lowestGrowthScore = growthScore;
-        underperformingPondName = pond.name;
-      }
-
+      // Check for stagnant ponds (no scan for 14+ days or never scanned)
       final scannedAt = latest.scannedAt;
       if (scannedAt == null) {
+        stagnantPondNames.add(pond.name);
         continue;
       }
 
@@ -71,6 +69,34 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         stagnantPondNames.add(pond.name);
       }
 
+      // Check for underperforming ponds (stage overdue)
+      final pondId = pond.id;
+      if (pondId != null) {
+        final firstScanDate =
+            await _loadFirstScanDate(uid, pondId) ?? scannedAt;
+        if (firstScanDate != null) {
+          final stageKey = _normalizeStageKey(latest.stage);
+          final endDay = _stageEndDay[stageKey];
+          if (endDay != null) {
+            int dayIndex = now.difference(firstScanDate).inDays + 1;
+            if (dayIndex < 1) {
+              dayIndex = 1;
+            }
+            if (dayIndex > endDay) {
+              final overdueDays = dayIndex - endDay;
+              underperformingPonds.add({
+                'name': pond.name,
+                'stage': latest.stage,
+                'expectedDay': endDay,
+                'currentDay': dayIndex,
+                'overdueDays': overdueDays,
+              });
+            }
+          }
+        }
+      }
+
+      // Check for starter reminders
       final stage = latest.stage.toLowerCase().trim();
       final isStarterStage = latest.stageNumber == 3 || stage == 'starter';
       if (isStarterStage && daysSinceScan >= 15) {
@@ -87,12 +113,25 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       }
     }
 
-    if (underperformingPondName != null) {
+    // Add underperforming pond alert with detailed info
+    if (underperformingPonds.isNotEmpty) {
+      underperformingPonds.sort(
+        (a, b) =>
+            (b['overdueDays'] as int).compareTo(a['overdueDays'] as int),
+      );
+
+      final firstThree = underperformingPonds.take(3).toList();
+      final detailList = firstThree
+          .map((pond) =>
+              '${pond['name']} (${pond['stage']}: day ${pond['currentDay']} > expected day ${pond['expectedDay']}, ${pond['overdueDays']} days overdue)')
+          .join('; ');
+
+      final hasMore = underperformingPonds.length > 3;
       notifications.add(
         FarmNotificationItem(
           title: 'Underperforming Pond Alert',
           message:
-              '$underperformingPondName currently has the lowest growth performance. Check feed amount and pond conditions.',
+              '${underperformingPonds.length} pond(s) underperforming (stagnant growth): $detailList${hasMore ? '; ...' : ''}.',
           icon: Icons.trending_down_rounded,
           color: const Color(0xFFFF9800),
           priority: 1,
@@ -101,13 +140,118 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     }
 
     if (stagnantPondNames.isNotEmpty) {
-      final preview = stagnantPondNames.take(3).join(', ');
-      final hasMore = stagnantPondNames.length > 3;
+      // Build detailed scan alert with days since scan and stage
+      final stagnantDetails = <Map<String, dynamic>>[];
+      for (final pond in ponds) {
+        if (!stagnantPondNames.contains(pond.name)) continue;
+        final latest = pond.latestScan;
+        if (latest?.scannedAt == null) {
+          stagnantDetails.add({
+            'name': pond.name,
+            'days': 999,
+            'stage': latest?.stage ?? 'Unknown',
+          });
+        } else {
+          final days = now.difference(latest!.scannedAt!).inDays;
+          if (days >= 14) {
+            stagnantDetails.add({
+              'name': pond.name,
+              'days': days,
+              'stage': latest.stage,
+            });
+          }
+        }
+      }
+
+      // Sort by days since scan (highest first)
+      stagnantDetails.sort(
+        (a, b) => (b['days'] as int).compareTo(a['days'] as int),
+      );
+
+      final detailList = stagnantDetails
+          .take(3)
+          .map((detail) {
+            final name = detail['name'] as String;
+            final days = detail['days'] as int;
+            // For ponds with no scan (999 days), show only pond name
+            if (days >= 999) {
+              return name;
+            }
+            // For ponds with scan data, show: "PondName (stage): X days no scan"
+            final stage = (detail['stage'] as String).isNotEmpty
+                ? ' (${detail['stage']})'
+                : '';
+            final daysText = '$days days no scan';
+            return '$name$stage: $daysText';
+          })
+          .join('; ');
+
+      final hasMore = stagnantDetails.length > 3;
       notifications.add(
         FarmNotificationItem(
           title: 'Scan Stagnant Alert',
           message:
-              '${stagnantPondNames.length} pond(s) have no recent progress scan for 14+ days: $preview${hasMore ? ', ...' : ''}.',
+              '${stagnantPondNames.length} pond(s) need new scan (14+ days): $detailList${hasMore ? '; ...' : ''}.',
+          icon: Icons.warning_amber_rounded,
+          color: const Color(0xFFE53935),
+          priority: 0,
+        ),
+      );
+    }
+
+    if (stagnantPondNames.isNotEmpty) {
+      // Build detailed scan alert with days since scan and stage
+      final stagnantDetails = <Map<String, dynamic>>[];
+      for (final pond in ponds) {
+        if (!stagnantPondNames.contains(pond.name)) continue;
+        final latest = pond.latestScan;
+        if (latest?.scannedAt == null) {
+          stagnantDetails.add({
+            'name': pond.name,
+            'days': 999,
+            'stage': latest?.stage ?? 'Unknown',
+          });
+        } else {
+          final days = now.difference(latest!.scannedAt!).inDays;
+          if (days >= 14) {
+            stagnantDetails.add({
+              'name': pond.name,
+              'days': days,
+              'stage': latest.stage,
+            });
+          }
+        }
+      }
+
+      // Sort by days since scan (highest first)
+      stagnantDetails.sort(
+        (a, b) => (b['days'] as int).compareTo(a['days'] as int),
+      );
+
+      final detailList = stagnantDetails
+          .take(3)
+          .map((detail) {
+            final name = detail['name'] as String;
+            final days = detail['days'] as int;
+            // For ponds with no scan (999 days), show only pond name
+            if (days >= 999) {
+              return name;
+            }
+            // For ponds with scan data, show: "PondName (stage): X days no scan"
+            final stage = (detail['stage'] as String).isNotEmpty
+                ? ' (${detail['stage']})'
+                : '';
+            final daysText = '$days days no scan';
+            return '$name$stage: $daysText';
+          })
+          .join('; ');
+
+      final hasMore = stagnantDetails.length > 3;
+      notifications.add(
+        FarmNotificationItem(
+          title: 'Scan Stagnant Alert',
+          message:
+              '${stagnantPondNames.length} pond(s) need new scan (14+ days): $detailList${hasMore ? '; ...' : ''}.',
           icon: Icons.warning_amber_rounded,
           color: const Color(0xFFE53935),
           priority: 0,
@@ -118,6 +262,37 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     notifications.addAll(starterReminders);
     notifications.sort((a, b) => a.priority.compareTo(b.priority));
     return notifications;
+  }
+
+  Future<DateTime?> _loadFirstScanDate(String uid, String pondId) async {
+    try {
+      final scansRef = FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .collection('ponds')
+          .doc(pondId)
+          .collection('scans')
+          .orderBy('scannedAt', descending: false)
+          .limit(1);
+
+      final snapshot = await scansRef.get();
+      if (snapshot.docs.isEmpty) {
+        return null;
+      }
+
+      final data = snapshot.docs.first.data();
+      final scannedAt = data['scannedAt'];
+      if (scannedAt is Timestamp) {
+        return scannedAt.toDate();
+      }
+      return null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  String _normalizeStageKey(String value) {
+    return value.toLowerCase().replaceAll(RegExp(r'[^a-z]'), '');
   }
 
   @override

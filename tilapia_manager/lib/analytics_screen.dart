@@ -134,7 +134,10 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
 
     for (final pond in ponds) {
       final latest = pond.latestScan;
-      if (latest == null) {
+
+      // Check for ponds with no scan history (never scanned)
+      if (latest == null || latest.scannedAt == null) {
+        stagnationNames.add(pond.name);
         continue;
       }
 
@@ -186,9 +189,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         }
       }
 
-      final lastScanAgeDays = latest.scannedAt == null
-          ? 999
-          : now.difference(latest.scannedAt!).inDays;
+      final lastScanAgeDays = now.difference(latest.scannedAt!).inDays;
       if (lastScanAgeDays >= 14) {
         stagnationNames.add(pond.name);
       }

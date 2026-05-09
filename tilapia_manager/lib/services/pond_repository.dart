@@ -33,12 +33,18 @@ class PondRepository {
     required String name,
     required int fishCount,
     required double pondAreaSqm,
+    required String pondType,
+    required int stockingMinPerCubicMeter,
+    required int stockingMaxPerCubicMeter,
     required DateTime stockedDate,
   }) {
     return _ponds(uid).add({
       'name': name,
       'fishCount': fishCount,
       'pondAreaSqm': pondAreaSqm,
+      'pondType': pondType,
+      'stockingMinPerCubicMeter': stockingMinPerCubicMeter,
+      'stockingMaxPerCubicMeter': stockingMaxPerCubicMeter,
       'stockedDate': Timestamp.fromDate(stockedDate),
       'createdAt': FieldValue.serverTimestamp(),
     });

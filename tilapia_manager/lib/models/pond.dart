@@ -6,6 +6,9 @@ class Pond {
   final String name;
   final int fishCount;
   final double? pondAreaSqm;
+  final String? pondType;
+  final int? stockingMinPerCubicMeter;
+  final int? stockingMaxPerCubicMeter;
   final DateTime? stockedDate;
   final DateTime? harvestDate;
   final DateTime? createdAt;
@@ -16,6 +19,9 @@ class Pond {
     required this.name,
     required this.fishCount,
     this.pondAreaSqm,
+    this.pondType,
+    this.stockingMinPerCubicMeter,
+    this.stockingMaxPerCubicMeter,
     this.stockedDate,
     this.harvestDate,
     this.createdAt,
@@ -29,6 +35,9 @@ class Pond {
       name: (map['name'] as String?) ?? 'Unnamed Pond',
       fishCount: _asInt(map['fishCount']) ?? 0,
       pondAreaSqm: _asDouble(map['pondAreaSqm']),
+      pondType: map['pondType'] as String?,
+      stockingMinPerCubicMeter: _asInt(map['stockingMinPerCubicMeter']),
+      stockingMaxPerCubicMeter: _asInt(map['stockingMaxPerCubicMeter']),
       stockedDate: _asDateTime(map['stockedDate']),
       harvestDate: _asDateTime(map['harvestDate']),
       createdAt: _asDateTime(map['createdAt']),
@@ -44,6 +53,9 @@ class Pond {
       'name': name,
       'fishCount': fishCount,
       'pondAreaSqm': pondAreaSqm,
+      'pondType': pondType,
+      'stockingMinPerCubicMeter': stockingMinPerCubicMeter,
+      'stockingMaxPerCubicMeter': stockingMaxPerCubicMeter,
       'stockedDate': stockedDate,
       'harvestDate': harvestDate,
       'createdAt': createdAt,
