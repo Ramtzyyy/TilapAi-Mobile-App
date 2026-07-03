@@ -5,10 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:tilapia_manager/services/app_logger.dart';
 
 class AiAssistantResult {
-  const AiAssistantResult({
-    required this.text,
-    required this.cached,
-  });
+  const AiAssistantResult({required this.text, required this.cached});
 
   final String text;
   final bool cached;
@@ -16,12 +13,15 @@ class AiAssistantResult {
 
 class AiAssistantService {
   final FirebaseFunctions _functions = FirebaseFunctions.instance;
-  static const bool _preferCallable =
-    bool.fromEnvironment('AI_PREFER_CALLABLE', defaultValue: true);
-  static const bool _allowDirectFallback =
-    bool.fromEnvironment('AI_ALLOW_DIRECT_FALLBACK', defaultValue: true);
-  static const String _fallbackApiKey =
-      'YOUR_GROQ_API_KEY';
+  static const bool _preferCallable = bool.fromEnvironment(
+    'AI_PREFER_CALLABLE',
+    defaultValue: true,
+  );
+  static const bool _allowDirectFallback = bool.fromEnvironment(
+    'AI_ALLOW_DIRECT_FALLBACK',
+    defaultValue: true,
+  );
+  static const String _fallbackApiKey = 'YOUR_GROQ_API_KEY';
   static const String _fallbackModel = 'llama-3.3-70b-versatile';
   static const String _groqBaseUrl =
       'https://api.groq.com/openai/v1/chat/completions';
@@ -42,10 +42,7 @@ class AiAssistantService {
           'model': _fallbackModel,
           'messages': [
             {'role': 'system', 'content': systemPrompt},
-            {
-              'role': 'user',
-              'content': jsonEncode(payload),
-            },
+            {'role': 'user', 'content': jsonEncode(payload)},
           ],
           'max_tokens': 700,
           'temperature': 0.4,
@@ -57,8 +54,8 @@ class AiAssistantService {
       }
 
       final data = jsonDecode(response.body);
-      final text = (data['choices']?[0]?['message']?['content'] as String?)
-              ?.trim() ??
+      final text =
+          (data['choices']?[0]?['message']?['content'] as String?)?.trim() ??
           '';
       if (text.isEmpty) {
         throw Exception('Groq fallback returned an empty response.');
@@ -131,10 +128,7 @@ class AiAssistantService {
       AppLogger.warning(
         'AI operation switching to direct fallback',
         area: area,
-        data: {
-          'operation': operation,
-          'callable': callableName,
-        },
+        data: {'operation': operation, 'callable': callableName},
       );
 
       return _callViaGroqDirect(
@@ -191,8 +185,7 @@ class AiAssistantService {
     );
   }
 
-  Future<AiAssistantResult> weeklySummary(
-      Map<String, dynamic> metrics) async {
+  Future<AiAssistantResult> weeklySummary(Map<String, dynamic> metrics) async {
     return _callAssistant(
       operation: 'weekly-summary',
       callableName: 'weeklyFarmSummaryAssistant',
@@ -226,7 +219,8 @@ class AiAssistantService {
   }
 
   Future<AiAssistantResult> dashboardInsight(
-      Map<String, dynamic> metrics) async {
+    Map<String, dynamic> metrics,
+  ) async {
     return _callAssistant(
       operation: 'dashboard-insight',
       callableName: 'dashboardInsightAssistant',
